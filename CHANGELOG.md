@@ -4,16 +4,14 @@
 
 ### Added
 
-- `{:stream, cmd, msg}` and `{:stream, cmd, msg, opts}` commands. The runtime
-  delivers `{msg, {:chunk, data, id}}` (or `{msg, {:line, data, id}}` with
-  `line: true`) while the process runs, then `{msg, {:exit, status, id}}`.
-  Start failures arrive as `{msg, {:error, reason}}` with no id.
-- `{:port_write, id, iodata, msg}` and `{:port_kill, id, msg}` to write stdin
-  and cancel a live stream by opaque id (`:killed` exit status on kill).
-- `{:port, …}` one-shot behaviour is unchanged.
-- `Terra.Runtime.send/2` casts an app message into a live Elm loop (pid is the
-  capability). Dead or quit runtimes return `{:error, :noproc}`.
-- `Terra.Test.inject/2` wraps send for headless machines; safe after quit.
+- **Terra 1.2 chat-capable stack** (MVP walking skeleton):
+  - `{:stream, cmd, msg}` / opts with `line: true`; `{:port_write, id, iodata, msg}`;
+    `{:port_kill, id, msg}` (`{:port, …}` unchanged).
+  - `Terra.Runtime.send/2` and `Terra.Test.inject/2` / `feed_stream/3`.
+  - Bracketed paste, navigation keys, shift/alt+enter.
+  - Flex `:grow` / min/max and text `wrap: :word|:hard|:ellipsis`.
+  - Widgets: viewport (stick-to-bottom), textarea, password; styled `text/1` spans.
+  - `examples/chat.exs` — sidebar + scrolling log + prompt + streaming reply.
 
 ## 1.1.0
 

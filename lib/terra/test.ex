@@ -104,6 +104,39 @@ defmodule Terra.Test do
   end
 
   @doc """
+  Feeds simulated stream deliveries into a machine without opening a Port.
+
+  Each part is `{:chunk, binary}`, `{:line, binary}`, or `{:exit, status}`. One
+  opaque id is shared across the batch so the app can treat them as a single
+  stream. Deliveries are `{msg, {:chunk|:line, data, id}}` then
+  `{msg, {:exit, status, id}}`, matching `{:stream, …}` from `Terra.Command`.
+
+  Returns `{pid, id}`. Empty chunk binaries are skipped (same as a live stream).
+  """
+  @spec feed_stream(pid, term, [
+          {:chunk, binary} | {:line, binary} | {:exit, term}
+        ]) :: {pid, reference}
+  def feed_stream(pid, msg, parts) when is_pid(pid) and is_list(parts) do
+    id = make_ref()
+
+    Enum.each(parts, fn
+      {:chunk, data} when is_binary(data) and data != "" ->
+        inject(pid, {msg, {:chunk, data, id}})
+
+      {:chunk, ""} ->
+        :ok
+
+      {:line, data} when is_binary(data) ->
+        inject(pid, {msg, {:line, data, id}})
+
+      {:exit, status} ->
+        inject(pid, {msg, {:exit, status, id}})
+    end)
+
+    {pid, id}
+  end
+
+  @doc """
   Returns a plain-text snapshot.
 
   With a machine pid, the current frame. With an app module or a view, that view

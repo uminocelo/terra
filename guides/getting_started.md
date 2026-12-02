@@ -19,6 +19,9 @@ end
 
 No runtime dependencies, no NIFs.
 
+For a multi-pane chat shell (sidebar, streaming log, textarea), run
+`mix run examples/chat.exs` — that is the Terra 1.2 walking skeleton.
+
 ## A working app
 
 ```elixir

@@ -73,8 +73,13 @@ end
   `mix test --no-color` as a port command, parses the output into failures, and
   renders them in a selectable list with an assertion pane. No IO touches
   `view/1`; re-running is just returning the same command data again.
+- `examples/chat.exs` is the Terra 1.2 chat shell: flex sidebar + viewport log +
+  textarea, live `{:stream, …}` replies, cancel with `c`, and optional
+  `Terra.Runtime.send/2` system lines. Headless tests use
+  `Terra.Test.feed_stream/3` so CI does not need a real model CLI. Run it with
+  `mix run examples/chat.exs`.
 
-Both apps are plain `Terra.App` modules you can read top to bottom, and both
+These apps are plain `Terra.App` modules you can read top to bottom, and they
 are driven headlessly in the test suite.
 
 ## The restore contract still holds
