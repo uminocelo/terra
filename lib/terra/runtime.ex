@@ -62,6 +62,7 @@ defmodule Terra.Runtime do
             height: 24,
             timers: [],
             commands: [],
+            streams: %{},
             resize?: false,
             theme: nil,
             prev_grid: nil,
@@ -257,12 +258,31 @@ defmodule Terra.Runtime do
 
   def handle_info({:terra_command, pid, msg, result}, state) do
     state = %{state | commands: List.delete(state.commands, pid)}
+    continue_update(state, {msg, result})
+  end
 
-    case apply_update(state, {msg, result}) do
-      {:ok, state} -> {:noreply, state}
-      {:quit, state} -> finish_stop(state)
-      {:error, error, state} -> {:stop, error, state}
-    end
+  def handle_info({:terra_stream, pid, msg, {:error, reason}}, state) do
+    state = drop_stream_by_pid(state, pid)
+    continue_update(state, {msg, {:error, reason}})
+  end
+
+  def handle_info({:terra_stream, _pid, msg, {:chunk, data, id}}, state) do
+    continue_update(state, {msg, {:chunk, data, id}})
+  end
+
+  def handle_info({:terra_stream, _pid, msg, {:line, data, id}}, state) do
+    continue_update(state, {msg, {:line, data, id}})
+  end
+
+  def handle_info({:terra_stream, pid, msg, {:exit, status, id}}, state) do
+    {meta, state} = pop_stream(state, id, pid)
+    deliver_msg = if meta && meta.kill_msg, do: meta.kill_msg, else: msg
+    exit_status = if meta && meta.kill_msg, do: :killed, else: status
+    continue_update(state, {deliver_msg, {:exit, exit_status, id}})
+  end
+
+  def handle_info({:terra_stream_write, _pid, msg, result}, state) do
+    continue_update(state, {msg, result})
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %__MODULE__{monitor: ref} = state) do
@@ -275,18 +295,42 @@ defmodule Terra.Runtime do
     {:noreply, %{state | input: nil}}
   end
 
-  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+  def handle_info({:EXIT, pid, reason}, state) do
+    case pop_stream_by_pid(state, pid) do
+      {nil, state} ->
+        {:noreply, state}
+
+      {%{msg: msg, kill_msg: kill_msg, id: id}, state} ->
+        message =
+          if kill_msg do
+            {kill_msg, {:exit, :killed, id}}
+          else
+            {msg, {:error, reason}}
+          end
+
+        continue_update(state, message)
+    end
+  end
+
   def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
   def terminate(_reason, state) do
     cancel_timers(state.timers)
     cancel_commands(state.commands)
+    cancel_streams(state.streams)
     unsubscribe_resize(state)
     restore(state)
     :ok
   end
 
+  defp continue_update(state, msg) do
+    case apply_update(state, msg) do
+      {:ok, state} -> {:noreply, state}
+      {:quit, state} -> finish_stop(state)
+      {:error, error, state} -> {:stop, error, state}
+    end
+  end
   defp resize_and_reply(state, width, height) do
     case push_resize(state, width, height) do
       {:ok, state} -> {:reply, :ok, state}
@@ -535,25 +579,98 @@ defmodule Terra.Runtime do
   end
 
   defp schedule(state, commands) do
-    Enum.reduce(commands, state, fn
-      {:tick, ms, msg}, state when is_integer(ms) and ms >= 0 ->
-        ref = Process.send_after(self(), {:terra_tick, msg}, ms)
-        %{state | timers: [ref | state.timers]}
+    Enum.reduce(commands, state, fn command, state -> schedule_one(state, command) end)
+  end
 
-      {:read_file, _path, _msg} = command, state ->
-        %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
+  defp schedule_one(state, {:tick, ms, msg}) when is_integer(ms) and ms >= 0 do
+    ref = Process.send_after(self(), {:terra_tick, msg}, ms)
+    %{state | timers: [ref | state.timers]}
+  end
 
-      {:port, _cmd, _msg} = command, state ->
-        %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
+  defp schedule_one(state, {:read_file, _path, _msg} = command) do
+    %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
+  end
 
-      _other, state ->
+  defp schedule_one(state, {:port, _cmd, _msg} = command) do
+    %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
+  end
+
+  defp schedule_one(state, {:stream, cmd, msg}) when is_binary(cmd) do
+    start_stream(state, cmd, msg, [])
+  end
+
+  defp schedule_one(state, {:stream, cmd, msg, opts}) when is_binary(cmd) and is_list(opts) do
+    start_stream(state, cmd, msg, opts)
+  end
+
+  defp schedule_one(state, {:port_write, id, iodata, msg}) when is_reference(id) do
+    case Map.fetch(state.streams, id) do
+      {:ok, %{pid: pid}} ->
+        send(pid, {:terra_port_write, iodata, msg})
         state
-    end)
+
+      :error ->
+        send(self(), {:terra_stream_write, nil, msg, {:error, :unknown_id}})
+        state
+    end
+  end
+
+  defp schedule_one(state, {:port_kill, id, msg}) when is_reference(id) do
+    case Map.fetch(state.streams, id) do
+      {:ok, meta} ->
+        send(meta.pid, :terra_port_kill)
+        %{state | streams: Map.put(state.streams, id, %{meta | kill_msg: msg})}
+
+      :error ->
+        send(self(), {:terra_stream, nil, msg, {:error, :unknown_id}})
+        state
+    end
+  end
+
+  defp schedule_one(state, _other), do: state
+
+  defp start_stream(state, cmd, msg, opts) do
+    id = make_ref()
+    pid = Terra.Command.start_stream(cmd, msg, opts, self(), id)
+    entry = %{pid: pid, msg: msg, kill_msg: nil, id: id}
+    %{state | streams: Map.put(state.streams, id, entry)}
+  end
+
+  defp pop_stream(state, id, pid) do
+    case Map.pop(state.streams, id) do
+      {nil, streams} ->
+        {meta, streams} = pop_stream_entry_by_pid(streams, pid)
+        {meta, %{state | streams: streams}}
+
+      {meta, streams} ->
+        {meta, %{state | streams: streams}}
+    end
+  end
+
+  defp drop_stream_by_pid(state, pid) do
+    {_meta, state} = pop_stream_by_pid(state, pid)
+    state
+  end
+
+  defp pop_stream_by_pid(state, pid) do
+    {meta, streams} = pop_stream_entry_by_pid(state.streams, pid)
+    {meta, %{state | streams: streams}}
+  end
+
+  defp pop_stream_entry_by_pid(streams, pid) do
+    case Enum.find(streams, fn {_id, %{pid: p}} -> p == pid end) do
+      {id, meta} -> {meta, Map.delete(streams, id)}
+      nil -> {nil, streams}
+    end
   end
 
   defp cancel_timers(timers), do: Enum.each(timers, &Process.cancel_timer/1)
 
   defp cancel_commands(pids), do: Enum.each(pids, &Process.exit(&1, :kill))
+
+  defp cancel_streams(streams) do
+    Enum.each(streams, fn {_id, %{pid: pid}} -> Process.exit(pid, :kill) end)
+  end
 
   defp run_callback(fun) do
     {:ok, fun.()}
