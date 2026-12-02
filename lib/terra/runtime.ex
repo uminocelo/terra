@@ -40,9 +40,16 @@ defmodule Terra.Runtime do
   `update/2` whenever the size actually changed, then repaints from scratch so a
   shrink cannot leave old cells behind. `resize/1` re-queries the size and
   `resize/3` sets it explicitly; both push the same event.
+
+  ## External messages
+
+  Any process that holds the runtime pid can inject a message with `send/2`. The
+  pid is a capability — do not hand it to untrusted code. Late sends after quit
+  return `{:error, :noproc}` and never crash the caller.
   """
 
   use GenServer
+  import Kernel, except: [send: 2]
 
   alias Terra.{Input, Renderer, Terminal}
   alias Terra.Runtime.SignalHandler
@@ -90,6 +97,31 @@ defmodule Terra.Runtime do
   @doc "Sets the render size and pushes `{:resize, w, h}`."
   @spec resize(GenServer.server(), pos_integer, pos_integer) :: :ok
   def resize(pid, width, height), do: GenServer.call(pid, {:resize, width, height}, @call_timeout)
+
+  @doc """
+  Casts `msg` into a live runtime so it goes through `update/2` and re-renders.
+
+  Same role as Bubble Tea's `Program.Send`: any BEAM process can push an app
+  message without going through the input reader. The runtime pid is the
+  capability that authorizes injection.
+
+  Returns `{:error, :noproc}` when the runtime has already quit or the pid is
+  dead. A race where the process exits between the alive check and the cast
+  still yields `:ok` (the message is dropped), matching normal BEAM send
+  behaviour — the caller is never crashed.
+  """
+  @spec send(pid, term) :: :ok | {:error, :noproc}
+  def send(pid, msg) when is_pid(pid) do
+    try do
+      if Process.alive?(pid) do
+        GenServer.cast(pid, {:app_msg, msg})
+      else
+        {:error, :noproc}
+      end
+    catch
+      :exit, {:noproc, _} -> {:error, :noproc}
+    end
+  end
 
   @doc """
   Runs an app until it quits and returns `{:ok, final_state}`.
@@ -228,6 +260,7 @@ defmodule Terra.Runtime do
 
   @impl true
   def handle_cast({:event, event}, state), do: handle_delivery(state, [event])
+  def handle_cast({:app_msg, msg}, state), do: continue_update(state, msg)
 
   @impl true
   def handle_info({:terra_input, :closed}, state), do: finish_stop(state)
@@ -391,7 +424,7 @@ defmodule Terra.Runtime do
   end
 
   defp notify_done(state),
-    do: send(state.owner, {:terra_runtime, self(), {:done, state.app_state}})
+    do: Kernel.send(state.owner, {:terra_runtime, self(), {:done, state.app_state}})
 
   defp finish_call(state, reply) do
     notify_done(state)
@@ -461,7 +494,7 @@ defmodule Terra.Runtime do
   defp start_events(state, opts) do
     case Keyword.get(opts, :events, []) do
       [] -> state
-      events -> send(self(), {:terra_events, events})
+      events -> Kernel.send(self(), {:terra_events, events})
     end
 
     state
@@ -607,11 +640,11 @@ defmodule Terra.Runtime do
   defp schedule_one(state, {:port_write, id, iodata, msg}) when is_reference(id) do
     case Map.fetch(state.streams, id) do
       {:ok, %{pid: pid}} ->
-        send(pid, {:terra_port_write, iodata, msg})
+        Kernel.send(pid, {:terra_port_write, iodata, msg})
         state
 
       :error ->
-        send(self(), {:terra_stream_write, nil, msg, {:error, :unknown_id}})
+        Kernel.send(self(), {:terra_stream_write, nil, msg, {:error, :unknown_id}})
         state
     end
   end
@@ -619,11 +652,11 @@ defmodule Terra.Runtime do
   defp schedule_one(state, {:port_kill, id, msg}) when is_reference(id) do
     case Map.fetch(state.streams, id) do
       {:ok, meta} ->
-        send(meta.pid, :terra_port_kill)
+        Kernel.send(meta.pid, :terra_port_kill)
         %{state | streams: Map.put(state.streams, id, %{meta | kill_msg: msg})}
 
       :error ->
-        send(self(), {:terra_stream, nil, msg, {:error, :unknown_id}})
+        Kernel.send(self(), {:terra_stream, nil, msg, {:error, :unknown_id}})
         state
     end
   end

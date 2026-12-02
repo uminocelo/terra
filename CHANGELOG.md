@@ -11,6 +11,9 @@
 - `{:port_write, id, iodata, msg}` and `{:port_kill, id, msg}` to write stdin
   and cancel a live stream by opaque id (`:killed` exit status on kill).
 - `{:port, …}` one-shot behaviour is unchanged.
+- `Terra.Runtime.send/2` casts an app message into a live Elm loop (pid is the
+  capability). Dead or quit runtimes return `{:error, :noproc}`.
+- `Terra.Test.inject/2` wraps send for headless machines; safe after quit.
 
 ## 1.1.0
 

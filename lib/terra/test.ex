@@ -25,9 +25,11 @@ defmodule Terra.Test do
       #=> "┌─────────┐\\n│Count: 2 │\\n└─────────┘"
 
   `send_keys/2` accepts a string (each grapheme becomes `{:char, g}`), a single
-  runtime event such as `:up` or `{:ctrl, :a}`, or a list of either. The machine
-  runs headless: no terminal is taken and no stdin is read, so ticks still fire and
-  every frame is a plain-text snapshot.
+  runtime event such as `:up` or `{:ctrl, :a}`, or a list of either. `inject/2`
+  pushes an arbitrary app message through `update/2` the same way
+  `Terra.Runtime.send/2` does. The machine runs headless: no terminal is taken
+  and no stdin is read, so ticks still fire and every frame is a plain-text
+  snapshot.
   """
 
   alias Terra.{Renderer, Runtime}
@@ -72,6 +74,28 @@ defmodule Terra.Test do
   def send_keys(pid, keys) when is_pid(pid) do
     try do
       GenServer.call(pid, {:keys, events(keys)}, @call_timeout)
+    catch
+      :exit, _reason -> :ok
+    end
+
+    pid
+  end
+
+  @doc """
+  Injects an external app message into a machine and returns the machine.
+
+  Wraps `Terra.Runtime.send/2`. Safe after quit like `send_keys/2`: `:noproc`
+  and exits are swallowed so the caller can keep asserting on a stopped process.
+  A following `state/1` or `render/1` sees the update because the GenServer
+  mailbox preserves cast-before-call order.
+  """
+  @spec inject(pid, term) :: pid
+  def inject(pid, msg) when is_pid(pid) do
+    try do
+      case Runtime.send(pid, msg) do
+        :ok -> :ok
+        {:error, :noproc} -> :ok
+      end
     catch
       :exit, _reason -> :ok
     end
