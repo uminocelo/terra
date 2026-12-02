@@ -102,6 +102,7 @@ defmodule Terra.FocusTest do
   describe "event/3" do
     test "maps Tab forward and Shift-Tab backward" do
       assert Focus.event(:tab, [:a, :b], :a) == {:focus, :b}
+      assert Focus.event({:shift, :tab}, [:a, :b], :a) == {:focus, :b}
       assert Focus.event({:ctrl, :tab}, [:a, :b], :a) == {:focus, :b}
       assert Focus.event(:tab, [:a, :b], :b) == {:focus, :a}
       assert Focus.event(:enter, [:a, :b], :a) == :ignore

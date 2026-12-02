@@ -66,8 +66,7 @@ defmodule Terra.InputTest do
       assert {[{:ctrl, :space}], ""} = Parser.parse(<<0x00>>)
     end
 
-    test "unknown low bytes are dropped" do
-      assert {[], ""} = Parser.parse(<<0x1B, "j">>)
+    test "unknown high bytes are dropped" do
       assert {[], ""} = Parser.parse(<<0xFF>>)
     end
   end
@@ -89,8 +88,8 @@ defmodule Terra.InputTest do
       assert {[], ""} = Parser.parse("\e[1;5A")
     end
 
-    test "Shift-Tab is reported as {:ctrl, :tab}" do
-      assert {[{:ctrl, :tab}], ""} = Parser.parse("\e[Z")
+    test "Shift-Tab is reported as {:shift, :tab}" do
+      assert {[{:shift, :tab}], ""} = Parser.parse("\e[Z")
     end
 
     test "a CSI split across two reads yields exactly one event" do
@@ -133,6 +132,91 @@ defmodule Terra.InputTest do
 
     test "ESC+CR is {:alt, :enter}" do
       assert {[{:alt, :enter}], ""} = Parser.parse("\e\r")
+    end
+  end
+
+  describe "parse/2 mouse" do
+    test "SGR click press emits click with 0-based coords" do
+      assert {[{:mouse, :click, :left, 9, 4}], ""} = Parser.parse("\e[<0;5;10M")
+      assert {[{:mouse, :click, :middle, 0, 0}], ""} = Parser.parse("\e[<1;1;1M")
+      assert {[{:mouse, :click, :right, 2, 7}], ""} = Parser.parse("\e[<2;8;3M")
+    end
+
+    test "SGR wheel press emits wheel events" do
+      assert {[{:mouse, :wheel, :up, 4, 1}], ""} = Parser.parse("\e[<64;2;5M")
+      assert {[{:mouse, :wheel, :down, 0, 0}], ""} = Parser.parse("\e[<65;1;1M")
+    end
+
+    test "SGR release is consumed and dropped" do
+      assert {[], ""} = Parser.parse("\e[<0;5;10m")
+    end
+
+    test "modifier bits on the button are masked out" do
+      # left click + shift (4)
+      assert {[{:mouse, :click, :left, 0, 0}], ""} = Parser.parse("\e[<4;1;1M")
+      # wheel up + ctrl (16)
+      assert {[{:mouse, :wheel, :up, 0, 0}], ""} = Parser.parse("\e[<80;1;1M")
+    end
+
+    test "motion reports (bit 5) are dropped" do
+      assert {[], ""} = Parser.parse("\e[<32;5;10M")
+      assert {[], ""} = Parser.parse("\e[<35;5;10M")
+    end
+
+    test "incomplete mouse CSI is held" do
+      assert {[], "\e[<0;5"} = Parser.parse("\e[<0;5")
+      assert {[], "\e[<"} = Parser.parse("\e[<")
+    end
+
+    test "a mouse report split across buffers yields one click" do
+      assert {[], "\e[<0;5;"} = Parser.parse("\e[<0;5;")
+      assert {[{:mouse, :click, :left, 9, 4}], ""} = Parser.parse("\e[<0;5;" <> "10M")
+    end
+
+    test "coords clamp at zero when CSI reports zero" do
+      assert {[{:mouse, :click, :left, 0, 0}], ""} = Parser.parse("\e[<0;0;0M")
+    end
+  end
+
+  describe "parse/2 alt and shift modifiers" do
+    test "ESC + digit or letter is {:alt, {:char, …}}" do
+      assert {[{:alt, {:char, "1"}}], ""} = Parser.parse("\e1")
+      assert {[{:alt, {:char, "9"}}], ""} = Parser.parse("\e9")
+      assert {[{:alt, {:char, "j"}}], ""} = Parser.parse("\ej")
+      assert {[{:alt, {:char, "a"}}], ""} = Parser.parse("\ea")
+    end
+
+    test "Kitty CSI-u alt/shift digits and shift-tab" do
+      assert {[{:alt, {:char, "1"}}], ""} = Parser.parse("\e[49;3u")
+      assert {[{:shift, {:char, "a"}}], ""} = Parser.parse("\e[97;2u")
+      assert {[{:shift, :tab}], ""} = Parser.parse("\e[9;2u")
+    end
+
+    test "xterm modifyOtherKeys alt digit" do
+      assert {[{:alt, {:char, "1"}}], ""} = Parser.parse("\e[27;3;49~")
+    end
+
+    test "shift and alt arrows via CSI letter form" do
+      assert {[{:shift, :up}], ""} = Parser.parse("\e[1;2A")
+      assert {[{:alt, :down}], ""} = Parser.parse("\e[1;3B")
+      assert {[{:shift, :left}], ""} = Parser.parse("\e[1;2D")
+      assert {[{:alt, :right}], ""} = Parser.parse("\e[1;3C")
+      assert {[{:shift, :home}], ""} = Parser.parse("\e[1;2H")
+      assert {[{:alt, :end}], ""} = Parser.parse("\e[1;3F")
+    end
+
+    test "shift and alt page keys via tilde form" do
+      assert {[{:shift, :page_up}], ""} = Parser.parse("\e[5;2~")
+      assert {[{:alt, :page_down}], ""} = Parser.parse("\e[6;3~")
+    end
+
+    test "unsupported modifier combos are dropped" do
+      # Ctrl+Up
+      assert {[], ""} = Parser.parse("\e[1;5A")
+      # Shift+Alt digit via CSI-u
+      assert {[], ""} = Parser.parse("\e[49;4u")
+      # modified delete
+      assert {[], ""} = Parser.parse("\e[3;2~")
     end
   end
 
@@ -304,12 +388,17 @@ defmodule Terra.InputTest do
        [{:char, "é"}]},
       {"Ctrl+C is an interrupt event", [<<0x03>>], [:interrupt]},
       {"an unknown CSI sequence is dropped", ["\e[1;5A"], []},
-      {"an unknown escape sequence is dropped", ["\ej"], []},
+      {"ESC+letter is alt+char", ["\ej"], [{:alt, {:char, "j"}}]},
       {"bracketed paste split across reads is one paste event", ["\e[200~hel", "lo\r\n\e[201~"],
        [{:paste, "hello\r\n"}]},
       {"home and delete CSI keys", ["\e[H", "\e[3~"], [:home, :delete]},
       {"Kitty shift+enter", ["\e[13;2u"], [{:shift, :enter}]},
-      {"alt+enter via ESC+CR", ["\e\r"], [{:alt, :enter}]}
+      {"alt+enter via ESC+CR", ["\e\r"], [{:alt, :enter}]},
+      {"SGR left click", ["\e[<0;5;10M"], [{:mouse, :click, :left, 9, 4}]},
+      {"SGR wheel split across reads", ["\e[<64;2;", "5M"], [{:mouse, :wheel, :up, 4, 1}]},
+      {"alt+digit via ESC", ["\e1"], [{:alt, {:char, "1"}}]},
+      {"shift+tab CSI Z", ["\e[Z"], [{:shift, :tab}]},
+      {"shift+up CSI", ["\e[1;2A"], [{:shift, :up}]}
     ]
 
     for {name, chunks, expected} <- @fixtures do

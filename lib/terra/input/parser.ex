@@ -4,34 +4,50 @@ defmodule Terra.Input.Parser do
 
   Pure and stateless: `parse/2` consumes as much of the buffer as it can and
   returns the leftover bytes so a caller can prepend them to the next read. That
-  leftover is the whole point: an arrow sequence, a multi-byte grapheme, or an
-  open bracketed-paste block split across two reads must not emit a false event,
-  so a partial trailing sequence is kept, not guessed at.
+  leftover is the whole point: an arrow sequence, a multi-byte grapheme, an
+  open bracketed-paste block, or a partial SGR mouse report split across two
+  reads must not emit a false event, so a partial trailing sequence is kept,
+  not guessed at.
 
   ## Events
 
       :up | :down | :left | :right | :home | :end | :page_up | :page_down
       | :delete | :enter | :tab | :backspace | :esc | :interrupt
       | {:char, grapheme} | {:ctrl, atom} | {:paste, text}
-      | {:shift, :enter} | {:alt, :enter}
+      | {:shift, :enter | :tab | nav_key} | {:alt, :enter | nav_key}
+      | {:shift, {:char, grapheme}} | {:alt, {:char, grapheme}}
+      | {:mouse, :click, button, row, col}
+      | {:mouse, :wheel, direction, row, col}
 
-  The union has no general shift modifier, so Shift-Tab is reported as
-  `{:ctrl, :tab}`. Shift+Enter and Alt+Enter are explicit tuples for
-  newline-vs-submit. Bracketed paste (`ESC [ 200 ~` … `ESC [ 201 ~`) emits one
-  `{:paste, text}` for the whole body; incomplete paste is held until the end
-  marker, and `flush: true` drops it instead of emitting the body as chars.
+  `nav_key` is `:up | :down | :left | :right | :home | :end | :page_up | :page_down`.
+  Mouse `button` is `:left | :middle | :right`; wheel `direction` is `:up | :down`.
+  `row` and `col` are 0-based cell coordinates (CSI reports 1-based; the parser
+  subtracts 1 and clamps at 0).
+
+  Shift-Tab is `{:shift, :tab}` (`CSI Z`, or Kitty/xterm encodings). Bracketed
+  paste (`ESC [ 200 ~` … `ESC [ 201 ~`) emits one `{:paste, text}` for the whole
+  body; incomplete paste is held until the end marker, and `flush: true` drops
+  it instead of emitting the body as chars.
 
   Documented CSI keys: Home (`H` / `1~` / `7~`), End (`F` / `4~` / `8~`),
   Page Up (`5~`), Page Down (`6~`), Delete (`3~`). Shift+Enter is Kitty
   `ESC [ 13 ; 2 u` or xterm-style `ESC [ 27 ; 2 ; 13 ~`; Alt+Enter is Kitty
-  `ESC [ 13 ; 3 u`, `ESC [ 27 ; 3 ; 13 ~`, or ESC+CR.
+  `ESC [ 13 ; 3 u`, `ESC [ 27 ; 3 ; 13 ~`, or ESC+CR. Alt/Shift arrows and
+  nav keys use `CSI 1 ; mod A` (and tilde forms with `; mod`). Alt+digit and
+  other printable keys use ESC+byte, Kitty CSI-u, or `27;mod;code~`.
 
-  Bytes that never form a documented event (an unknown CSI, an Alt-modified key
-  other than Alt+Enter, a byte that cannot start a UTF-8 grapheme) are dropped.
+  SGR mouse (`ESC [ < btn ; col ; row M` press / `m` release): click and wheel
+  emit on press only; release is consumed and dropped. Button codes 0/1/2 are
+  left/middle/right; 64/65 are wheel up/down (modifier bits masked out).
+
+  Bytes that never form a documented event (an unknown CSI, an unsupported
+  modifier combo, a byte that cannot start a UTF-8 grapheme) are dropped.
   A lone `ESC` is ambiguous: it might be the start of a CSI sequence, so the
   caller should hold it and re-parse with `flush: true` after a short timeout to
   get `:esc`.
   """
+
+  import Bitwise, only: [&&&: 2]
 
   @esc 0x1B
   @csi_final_min 0x40
@@ -40,6 +56,9 @@ defmodule Terra.Input.Parser do
   @delete 0x7F
   @utf8_lead 0x80
   @paste_end "\e[201~"
+
+  @type nav_key :: :up | :down | :left | :right | :home | :end | :page_up | :page_down
+  @type mouse_button :: :left | :middle | :right
 
   @type event ::
           :up
@@ -59,8 +78,12 @@ defmodule Terra.Input.Parser do
           | {:char, String.t()}
           | {:ctrl, atom}
           | {:paste, String.t()}
-          | {:shift, :enter}
-          | {:alt, :enter}
+          | {:shift, :enter | :tab | nav_key}
+          | {:alt, :enter | nav_key}
+          | {:shift, {:char, String.t()}}
+          | {:alt, {:char, String.t()}}
+          | {:mouse, :click, mouse_button, non_neg_integer, non_neg_integer}
+          | {:mouse, :wheel, :up | :down, non_neg_integer, non_neg_integer}
 
   @doc """
   Parses every complete event in `buffer`.
@@ -144,6 +167,11 @@ defmodule Terra.Input.Parser do
   defp parse_escape(<<"[", rest::binary>>, flush?), do: parse_csi(rest, flush?)
   defp parse_escape(<<"O", rest::binary>>, flush?), do: parse_ss3(rest, flush?)
   defp parse_escape(<<0x0D, rest::binary>>, _flush?), do: {:event, {:alt, :enter}, rest}
+
+  defp parse_escape(<<byte, rest::binary>>, _flush?) when byte >= @space and byte <= ?~ do
+    {:event, {:alt, {:char, <<byte>>}}, rest}
+  end
+
   defp parse_escape(<<_other, rest::binary>>, _flush?), do: {:unknown, rest}
 
   defp parse_csi(rest, flush?), do: scan_csi(rest, <<>>, flush?)
@@ -192,19 +220,160 @@ defmodule Terra.Input.Parser do
   defp csi_event("", ?D), do: :left
   defp csi_event("", ?H), do: :home
   defp csi_event("", ?F), do: :end
-  defp csi_event("", ?Z), do: {:ctrl, :tab}
-  defp csi_event("1", ?~), do: :home
-  defp csi_event("7", ?~), do: :home
-  defp csi_event("4", ?~), do: :end
-  defp csi_event("8", ?~), do: :end
-  defp csi_event("5", ?~), do: :page_up
-  defp csi_event("6", ?~), do: :page_down
-  defp csi_event("3", ?~), do: :delete
-  defp csi_event("13;2", ?u), do: {:shift, :enter}
-  defp csi_event("13;3", ?u), do: {:alt, :enter}
-  defp csi_event("27;2;13", ?~), do: {:shift, :enter}
-  defp csi_event("27;3;13", ?~), do: {:alt, :enter}
+  defp csi_event("", ?Z), do: {:shift, :tab}
+
+  defp csi_event(<<"<", mouse::binary>>, final) when final in [?M, ?m],
+    do: decode_sgr_mouse(mouse, final == ?M)
+
+  defp csi_event(params, ?u), do: decode_csi_u(params)
+  defp csi_event(params, ?~), do: decode_csi_tilde(params)
+
+  defp csi_event(params, final) when final in [?A, ?B, ?C, ?D, ?H, ?F] do
+    decode_csi_letter(params, final)
+  end
+
   defp csi_event(_params, _final), do: :unknown
+
+  defp decode_sgr_mouse(_params, false), do: :unknown
+
+  defp decode_sgr_mouse(params, true) do
+    case String.split(params, ";") do
+      [btn_s, col_s, row_s] ->
+        with {btn, ""} <- Integer.parse(btn_s),
+             {col, ""} <- Integer.parse(col_s),
+             {row, ""} <- Integer.parse(row_s) do
+          mouse_press(btn, col, row)
+        else
+          _other -> :unknown
+        end
+
+      _other ->
+        :unknown
+    end
+  end
+
+  defp mouse_press(btn, col, row) do
+    # Drop motion reports (bit 5) so 1002/1003-style moves never become clicks.
+    if (btn &&& 0b00100000) != 0 do
+      :unknown
+    else
+      row0 = max(row - 1, 0)
+      col0 = max(col - 1, 0)
+      # Clear shift/meta/ctrl modifier bits; keep button + wheel bit.
+      base = btn &&& 0b11000011
+
+      case base do
+        0 -> {:mouse, :click, :left, row0, col0}
+        1 -> {:mouse, :click, :middle, row0, col0}
+        2 -> {:mouse, :click, :right, row0, col0}
+        64 -> {:mouse, :wheel, :up, row0, col0}
+        65 -> {:mouse, :wheel, :down, row0, col0}
+        _other -> :unknown
+      end
+    end
+  end
+
+  defp decode_csi_u(params) do
+    case String.split(params, ";") do
+      [code_s, mod_s] ->
+        with {code, ""} <- Integer.parse(code_s),
+             {mod, ""} <- Integer.parse(mod_s) do
+          decode_coded_key(code, modifier_kind(mod))
+        else
+          _other -> :unknown
+        end
+
+      _other ->
+        :unknown
+    end
+  end
+
+  defp decode_csi_tilde(params) do
+    case String.split(params, ";") do
+      [n] ->
+        plain_tilde_key(n) || :unknown
+
+      ["27", mod_s, code_s] ->
+        with {mod, ""} <- Integer.parse(mod_s),
+             {code, ""} <- Integer.parse(code_s) do
+          decode_coded_key(code, modifier_kind(mod))
+        else
+          _other -> :unknown
+        end
+
+      [n, mod_s] ->
+        with key when is_atom(key) <- plain_tilde_key(n),
+             true <- key in [:home, :end, :page_up, :page_down],
+             {mod, ""} <- Integer.parse(mod_s),
+             kind when kind in [:shift, :alt] <- modifier_kind(mod) do
+          {kind, key}
+        else
+          _other -> :unknown
+        end
+
+      _other ->
+        :unknown
+    end
+  end
+
+  defp plain_tilde_key("1"), do: :home
+  defp plain_tilde_key("7"), do: :home
+  defp plain_tilde_key("4"), do: :end
+  defp plain_tilde_key("8"), do: :end
+  defp plain_tilde_key("5"), do: :page_up
+  defp plain_tilde_key("6"), do: :page_down
+  defp plain_tilde_key("3"), do: :delete
+  defp plain_tilde_key(_other), do: nil
+
+  defp decode_csi_letter(params, final) do
+    key = letter_key(final)
+
+    case parse_cursor_mod(params) do
+      kind when kind in [:shift, :alt] and key != nil -> {kind, key}
+      _other -> :unknown
+    end
+  end
+
+  defp letter_key(?A), do: :up
+  defp letter_key(?B), do: :down
+  defp letter_key(?C), do: :right
+  defp letter_key(?D), do: :left
+  defp letter_key(?H), do: :home
+  defp letter_key(?F), do: :end
+  defp letter_key(_other), do: nil
+
+  # Cursor / home / end letter form: "1;2" (shift), "1;3" (alt).
+  defp parse_cursor_mod(params) do
+    case String.split(params, ";") do
+      ["1", mod_s] ->
+        case Integer.parse(mod_s) do
+          {mod, ""} -> modifier_kind(mod)
+          _other -> :unknown
+        end
+
+      _other ->
+        :unknown
+    end
+  end
+
+  # Kitty / xterm: modifier value is 1 + bitfield (2=Shift, 3=Alt, 5=Ctrl, …).
+  defp modifier_kind(2), do: :shift
+  defp modifier_kind(3), do: :alt
+  defp modifier_kind(_other), do: :unknown
+
+  defp decode_coded_key(13, :shift), do: {:shift, :enter}
+  defp decode_coded_key(13, :alt), do: {:alt, :enter}
+  defp decode_coded_key(9, :shift), do: {:shift, :tab}
+
+  defp decode_coded_key(code, :shift) when code >= @space and code <= ?~ do
+    {:shift, {:char, <<code::utf8>>}}
+  end
+
+  defp decode_coded_key(code, :alt) when code >= @space and code <= ?~ do
+    {:alt, {:char, <<code::utf8>>}}
+  end
+
+  defp decode_coded_key(_code, _kind), do: :unknown
 
   defp parse_ss3(<<>>, false), do: :incomplete
   defp parse_ss3(<<>>, true), do: {:unknown, ""}

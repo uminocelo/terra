@@ -41,8 +41,9 @@ defmodule Terra.Widget do
       Terra.Widget.viewport_event(:page_up, offset, height: 10, line_count: n)
       Terra.Widget.viewport_follow(log, %{offset: o, stick_bottom: true, height: 10})
 
-  `viewport_event/3` returns `{:scroll, offset, stick_bottom}` or `:ignore`. Manual
-  scroll away from the bottom clears stick; returning to the bottom re-enables it.
+  `viewport_event/3` returns `{:scroll, offset, stick_bottom}` or `:ignore` for
+  `:up` / `:down` / `:page_up` / `:page_down` and mouse wheel. Manual scroll away
+  from the bottom clears stick; returning to the bottom re-enables it.
   `viewport_follow/2` snaps to the max offset while stick is on after content grows.
 
   ## Textarea
@@ -421,6 +422,14 @@ defmodule Terra.Widget do
 
     new_offset = clamp(offset + delta, max_off)
     {:scroll, new_offset, new_offset >= max_off}
+  end
+
+  def viewport_event({:mouse, :wheel, :up, _row, _col}, offset, meta) do
+    viewport_event(:up, offset, meta)
+  end
+
+  def viewport_event({:mouse, :wheel, :down, _row, _col}, offset, meta) do
+    viewport_event(:down, offset, meta)
   end
 
   def viewport_event(_event, _offset, _meta), do: :ignore

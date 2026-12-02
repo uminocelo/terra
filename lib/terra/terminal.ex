@@ -5,9 +5,9 @@ defmodule Terra.Terminal do
   ## The restore contract
 
   `enter/1` puts the terminal in raw mode, switches to the alternate screen,
-  hides the cursor, and enables bracketed paste. From that point on, the
-  terminal child process (`Terra.Terminal.Owner`) watches for every way out it
-  can observe:
+  hides the cursor, and enables bracketed paste and SGR mouse tracking. From
+  that point on, the terminal child process (`Terra.Terminal.Owner`) watches
+  for every way out it can observe:
 
   - `exit/0` (also available as `restore/0`)
   - `:quit` or `:interrupt` handled by the runtime
@@ -16,9 +16,9 @@ defmodule Terra.Terminal do
   - a linked process death or the owner terminating (both restore)
 
   Restoring means: reset attributes, show the cursor, leave the alternate
-  screen, disable bracketed paste, re-enable the tty `ISIG` flag, restore the
-  previous device encoding, and return to cooked input mode. It is idempotent,
-  so an extra `exit/0` after a crash is harmless.
+  screen, disable bracketed paste and mouse tracking, re-enable the tty `ISIG`
+  flag, restore the previous device encoding, and return to cooked input mode.
+  It is idempotent, so an extra `exit/0` after a crash is harmless.
 
   What cannot be observed: `:kill`, a VM crash, or `SIGINT` delivered from
   outside the terminal. Ctrl+C is handled as a byte (`{:interrupt}`) instead,
@@ -53,7 +53,8 @@ defmodule Terra.Terminal do
   def start(opts \\ []), do: Owner.start(opts)
 
   @doc """
-  Takes the terminal: raw mode, alternate screen, hidden cursor, bracketed paste.
+  Takes the terminal: raw mode, alternate screen, hidden cursor, bracketed
+  paste, and SGR mouse tracking.
 
   Returns `{:ok, info}` where `info.raw?` reports whether raw input mode was
   actually available, and `info.size` the terminal size in `{columns, rows}`.
@@ -146,6 +147,10 @@ defmodule Terra.Terminal do
   @doc "Enables (`true`) or disables (`false`) bracketed paste mode."
   @spec bracketed_paste(boolean) :: :ok | {:error, term}
   def bracketed_paste(flag) when is_boolean(flag), do: write(ANSI.bracketed_paste(flag))
+
+  @doc "Enables (`true`) or disables (`false`) SGR mouse tracking."
+  @spec mouse_tracking(boolean) :: :ok | {:error, term}
+  def mouse_tracking(flag) when is_boolean(flag), do: write(ANSI.mouse_tracking(flag))
 
   defp fallback_size do
     TTY.size() |> elem(1)
