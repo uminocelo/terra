@@ -26,11 +26,17 @@ defmodule Terra.App do
       {:tick, ms, msg}
       {:read_file, path, msg}
       {:port, cmd, msg}
+      {:stream, cmd, msg}
+      {:stream, cmd, msg, opts}
+      {:port_write, id, iodata, msg}
+      {:port_kill, id, msg}
 
   After `ms` milliseconds the runtime delivers `msg` to `update/2`. File and
-  port commands deliver `{msg, {:ok, data} | {:error, reason}}` instead; see
-  `Terra.Command` for the exact shapes. `init/1` may return commands so a
-  monitor or spinner can start polling immediately.
+  port commands deliver `{msg, {:ok, data} | {:error, reason}}` instead. Stream
+  commands deliver `{msg, {:chunk, data, id}}` or `{msg, {:line, data, id}}`,
+  then `{msg, {:exit, status, id}}`; see `Terra.Command` for the exact shapes.
+  `init/1` may return commands so a monitor or spinner can start polling
+  immediately.
   """
 
   @type state :: term

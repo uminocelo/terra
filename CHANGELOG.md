@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `{:stream, cmd, msg}` and `{:stream, cmd, msg, opts}` commands. The runtime
+  delivers `{msg, {:chunk, data, id}}` (or `{msg, {:line, data, id}}` with
+  `line: true`) while the process runs, then `{msg, {:exit, status, id}}`.
+  Start failures arrive as `{msg, {:error, reason}}` with no id.
+- `{:port_write, id, iodata, msg}` and `{:port_kill, id, msg}` to write stdin
+  and cancel a live stream by opaque id (`:killed` exit status on kill).
+- `{:port, …}` one-shot behaviour is unchanged.
+
 ## 1.1.0
 
 ### Added
