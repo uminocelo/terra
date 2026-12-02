@@ -39,7 +39,7 @@ defmodule Terra.Terminal do
       Terra.Terminal.enter(backend: MyCaptureBackend)
   """
 
-  alias Terra.Terminal.{ANSI, Owner, TTY}
+  alias Terra.Terminal.{ANSI, Capabilities, Owner, TTY}
 
   @type info :: Owner.info()
 
@@ -151,6 +151,24 @@ defmodule Terra.Terminal do
   @doc "Enables (`true`) or disables (`false`) SGR mouse tracking."
   @spec mouse_tracking(boolean) :: :ok | {:error, term}
   def mouse_tracking(flag) when is_boolean(flag), do: write(ANSI.mouse_tracking(flag))
+
+  @doc """
+  Copies `text` to the terminal clipboard via OSC 52.
+
+  Writes through the terminal owner, so a capture backend can assert the
+  sequence in tests. Returns `{:error, reason}` when the write fails.
+  """
+  @spec copy(binary) :: :ok | {:error, term}
+  def copy(text) when is_binary(text), do: write(ANSI.clipboard_copy(text))
+
+  @doc """
+  Detects terminal capabilities from the environment.
+
+  See `Terra.Terminal.Capabilities`. Pass an env map in tests.
+  """
+  @spec capabilities() :: Capabilities.t()
+  @spec capabilities(map | [{binary, binary}]) :: Capabilities.t()
+  def capabilities(env \\ System.get_env()), do: Capabilities.detect(env)
 
   defp fallback_size do
     TTY.size() |> elem(1)

@@ -239,11 +239,16 @@ text("muted", dim: true)
 text("selected", reverse: true)
 text("link", fg: :cyan, underline: true)
 text("256-colour", fg: 208)   # any 0..255 palette index
+text("truecolor", fg: {255, 128, 0})
+text("adaptive", fg: Terra.Theme.adaptive(:black, :white))
 ```
 
-Supported keys: `:fg`, `:bg` (named colour or `0..255`), `:bold`, `:dim`,
-`:italic`, `:underline`, `:reverse`. Unknown keys are ignored rather than
-crashing a frame.
+Supported keys: `:fg`, `:bg` (named colour, `0..255`, `{r,g,b}`, or
+`{:adaptive, light, dark}`), `:bold`, `:dim`, `:italic`, `:underline`,
+`:reverse`. Unknown keys are ignored rather than crashing a frame.
+`Terra.Terminal.Capabilities` detects color depth so RGB downsamples on
+256/16-colour terminals. Copy with `Terra.Terminal.copy/1` (OSC 52); debug
+without breaking the alt screen via `Terra.log_to_file/1`.
 
 Named colours: `:black`, `:red`, `:green`, `:yellow`, `:blue`, `:magenta`,
 `:cyan`, `:white`, and the same with a `:bright_` prefix.

@@ -69,7 +69,7 @@ defmodule Terra.MixProject do
       ],
       groups_for_modules: [
         Runtime: [Terra, Terra.App, Terra.Runtime],
-        Terminal: [Terra.Terminal, Terra.Input],
+        Terminal: [Terra.Terminal, Terra.Terminal.Capabilities, Terra.Input],
         View: [Terra.View, Terra.Renderer, Terra.Widget, Terra.Focus, Terra.Theme],
         Test: [Terra.Test]
       ],

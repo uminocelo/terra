@@ -46,4 +46,16 @@ defmodule Terra.Terminal.ANSI do
   @spec mouse_tracking(boolean) :: binary
   def mouse_tracking(true), do: "\e[?1000h\e[?1006h"
   def mouse_tracking(false), do: "\e[?1006l\e[?1000l"
+
+  @doc """
+  OSC 52 sequence that asks the terminal to set the clipboard to `text`.
+
+  The payload is base64-encoded. Many terminals require the sequence to reach
+  them over a trusted channel; headless tests assert the bytes via a capture
+  backend.
+  """
+  @spec clipboard_copy(binary) :: binary
+  def clipboard_copy(text) when is_binary(text) do
+    "\e]52;c;" <> Base.encode64(text) <> "\a"
+  end
 end
