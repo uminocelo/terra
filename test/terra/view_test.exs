@@ -336,6 +336,65 @@ defmodule Terra.ViewTest do
     end
   end
 
+  describe "styled spans" do
+    test "places each span with its own style" do
+      view = View.text([{"alice", fg: :accent}, ": hello ", {"code", fg: :green}])
+      placements = View.place(view, {0, 0}, {20, 1})
+
+      assert {0, 0, "a", [fg: :accent]} in placements
+      assert {0, 5, ":", []} in placements
+      assert {0, 13, "c", [fg: :green]} in placements
+      assert View.measure(view) == {17, 1}
+    end
+
+    test "still accepts a plain binary with style opts" do
+      assert View.place(View.text("hi", fg: :green), {0, 0}, {2, 1}) == [
+               {0, 0, "h", [fg: :green]},
+               {0, 1, "i", [fg: :green]}
+             ]
+    end
+
+    test "word wrap preserves styles across the break" do
+      view = View.text([{"hello ", fg: :red}, {"world", fg: :blue}], wrap: :word)
+      placements = View.place(view, {0, 0}, {5, 2})
+
+      assert placements == [
+               {0, 0, "h", [fg: :red]},
+               {0, 1, "e", [fg: :red]},
+               {0, 2, "l", [fg: :red]},
+               {0, 3, "l", [fg: :red]},
+               {0, 4, "o", [fg: :red]},
+               {1, 0, "w", [fg: :blue]},
+               {1, 1, "o", [fg: :blue]},
+               {1, 2, "r", [fg: :blue]},
+               {1, 3, "l", [fg: :blue]},
+               {1, 4, "d", [fg: :blue]}
+             ]
+    end
+
+    test "hard wrap preserves styles mid-span" do
+      view = View.text([{"abcdef", fg: :yellow}], wrap: :hard)
+      placements = View.place(view, {0, 0}, {3, 2})
+
+      assert placements == [
+               {0, 0, "a", [fg: :yellow]},
+               {0, 1, "b", [fg: :yellow]},
+               {0, 2, "c", [fg: :yellow]},
+               {1, 0, "d", [fg: :yellow]},
+               {1, 1, "e", [fg: :yellow]},
+               {1, 2, "f", [fg: :yellow]}
+             ]
+    end
+
+    test "outer paint merges under span styles" do
+      view = View.text([{"x", fg: :red}, "y"], bold: true)
+      placements = View.place(view, {0, 0}, {2, 1})
+
+      assert {0, 0, "x", [bold: true, fg: :red]} in placements
+      assert {0, 1, "y", [bold: true]} in placements
+    end
+  end
+
   describe "text wrap" do
     test "default clip still clips" do
       assert View.place(View.text("abcdef"), {0, 0}, {3, 1}) == [

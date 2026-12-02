@@ -32,16 +32,44 @@ defmodule Terra.Widget do
 
   `input_event/3-4` returns `{:edit, value, cursor}` for a change, `{:submit, value}`
   on Enter (the documented message to hand to `update/2`), `:cancel` on Escape, or
-  `:ignore`. `insert/3`, `backspace/2` and `move_cursor/3` are available directly.
+  `:ignore`. `insert/3`, `backspace/2`, `delete/2` and `move_cursor/3` are available
+  directly.
+
+  ## Viewport
+
+      Terra.Widget.viewport(log, offset: 0, height: 10, stick_bottom: true)
+      Terra.Widget.viewport_event(:page_up, offset, height: 10, line_count: n)
+      Terra.Widget.viewport_follow(log, %{offset: o, stick_bottom: true, height: 10})
+
+  `viewport_event/3` returns `{:scroll, offset, stick_bottom}` or `:ignore`. Manual
+  scroll away from the bottom clears stick; returning to the bottom re-enables it.
+  `viewport_follow/2` snaps to the max offset while stick is on after content grows.
+
+  ## Textarea
+
+      Terra.Widget.textarea(value, cursor: i, focused: true, max_height: 6)
+      Terra.Widget.textarea_event(event, value, cursor)
+
+  Multiline edit: paste, arrows, home/end, delete; `{:shift,:enter}` / `{:alt,:enter}`
+  insert a newline; Enter submits.
+
+  ## Password
+
+      Terra.Widget.password(value, cursor: i, focused: true, placeholder: "API key")
+      Terra.Widget.password_event(event, value, cursor)
+
+  Same OutMsgs as `input_event/3`; each grapheme renders as `*`.
   """
 
   alias Terra.View
+  alias Terra.Width
 
   @marker "› "
   @blank "  "
   @spinner_frames ["|", "/", "-", "\\"]
   @filled "█"
   @empty "░"
+  @password_mask "*"
 
   @doc """
   Renders a list, highlighting `:selected`.
@@ -209,6 +237,8 @@ defmodule Terra.Widget do
   - `{:submit, value}` on Enter, the documented message the parent handles
   - `:cancel` on Escape
   - `:ignore` for everything else
+
+  Also handles `:delete`, `:home`, `:end`, and `{:paste, text}` (newlines stripped).
   """
   @spec input_event(Terra.event(), binary, non_neg_integer, keyword) ::
           {:edit, binary, non_neg_integer} | {:submit, binary} | :cancel | :ignore
@@ -219,8 +249,19 @@ defmodule Terra.Widget do
     {:edit, value, cursor}
   end
 
+  def input_event({:paste, text}, value, cursor, _opts) when is_binary(text) do
+    text = strip_newlines(text)
+    {value, cursor} = insert(value, cursor, text)
+    {:edit, value, cursor}
+  end
+
   def input_event(:backspace, value, cursor, _opts) do
     {value, cursor} = backspace(value, cursor)
+    {:edit, value, cursor}
+  end
+
+  def input_event(:delete, value, cursor, _opts) do
+    {value, cursor} = delete(value, cursor)
     {:edit, value, cursor}
   end
 
@@ -230,11 +271,14 @@ defmodule Terra.Widget do
   def input_event(:right, value, cursor, _opts),
     do: {:edit, value, move_cursor(value, cursor, :right)}
 
+  def input_event(:home, value, _cursor, _opts), do: {:edit, value, 0}
+  def input_event(:end, value, _cursor, _opts), do: {:edit, value, String.length(value)}
+
   def input_event(:enter, value, _cursor, _opts), do: {:submit, value}
   def input_event(:esc, _value, _cursor, _opts), do: :cancel
   def input_event(_event, _value, _cursor, _opts), do: :ignore
 
-  @doc "Inserts a grapheme at the cursor. Returns `{value, cursor}`."
+  @doc "Inserts a grapheme (or paste string) at the cursor. Returns `{value, cursor}`."
   @spec insert(binary, non_neg_integer, binary) :: {binary, non_neg_integer}
   def insert(value, cursor, grapheme) when is_binary(value) and is_binary(grapheme) do
     graphemes = String.graphemes(value)
@@ -257,6 +301,19 @@ defmodule Terra.Widget do
     end
   end
 
+  @doc "Deletes the grapheme at the cursor. Returns `{value, cursor}`."
+  @spec delete(binary, non_neg_integer) :: {binary, non_neg_integer}
+  def delete(value, cursor) when is_binary(value) do
+    graphemes = String.graphemes(value)
+    cursor = clamp(cursor, length(graphemes))
+    {left, right} = Enum.split(graphemes, cursor)
+
+    case right do
+      [] -> {value, cursor}
+      [_ | rest] -> {Enum.join(left ++ rest), cursor}
+    end
+  end
+
   @doc "Moves the cursor one grapheme left or right, clamped to the value."
   @spec move_cursor(binary, non_neg_integer, :left | :right) :: non_neg_integer
   def move_cursor(value, cursor, direction) when is_binary(value) do
@@ -266,6 +323,226 @@ defmodule Terra.Widget do
       :left -> clamp(cursor - 1, size)
       :right -> clamp(cursor + 1, size)
     end
+  end
+
+  @doc """
+  Renders a scrollable window into `content`.
+
+  `content` is a binary or a list of lines. Options:
+
+  - `:offset` — first visible line (clamped)
+  - `:height` — visible rows (default 10)
+  - `:width` — when set, long lines hard-wrap before scrolling
+  - `:stick_bottom` — when true, snap to the last page (default true)
+  """
+  @spec viewport(binary | [term], keyword) :: View.t()
+  def viewport(content, opts \\ []) do
+    height = Keyword.get(opts, :height, 10) |> max(0)
+    width = Keyword.get(opts, :width)
+    stick_bottom = Keyword.get(opts, :stick_bottom, true)
+    offset = Keyword.get(opts, :offset, 0)
+
+    lines = viewport_lines(content, width)
+    max_off = viewport_max_offset(length(lines), height)
+    offset = clamp(offset, max_off)
+    offset = if stick_bottom, do: max_off, else: offset
+
+    children =
+      lines
+      |> Enum.drop(offset)
+      |> Enum.take(height)
+      |> Enum.map(&View.text/1)
+
+    stack_opts =
+      [height: height]
+      |> then(fn opts ->
+        if is_integer(width), do: Keyword.put(opts, :width, width), else: opts
+      end)
+
+    View.vstack(children, stack_opts)
+  end
+
+  @doc """
+  Turns a viewport scroll event into `{:scroll, offset, stick_bottom}` or `:ignore`.
+
+  `meta` is a keyword list or map with `:height` (default 10) and either
+  `:line_count` or `:content` (plus optional `:width` for wrapping). Scrolling
+  away from the bottom sets `stick_bottom` to false; landing on the bottom sets
+  it true.
+  """
+  @spec viewport_event(Terra.event(), non_neg_integer, keyword | map) ::
+          {:scroll, non_neg_integer, boolean} | :ignore
+  def viewport_event(event, offset, meta \\ [])
+
+  def viewport_event(event, offset, meta) when event in [:up, :down, :page_up, :page_down] do
+    height = meta_get(meta, :height, 10) |> max(0)
+    line_count = viewport_meta_line_count(meta)
+    max_off = viewport_max_offset(line_count, height)
+
+    delta =
+      case event do
+        :up -> -1
+        :down -> 1
+        :page_up -> -max(height, 1)
+        :page_down -> max(height, 1)
+      end
+
+    new_offset = clamp(offset + delta, max_off)
+    {:scroll, new_offset, new_offset >= max_off}
+  end
+
+  def viewport_event(_event, _offset, _meta), do: :ignore
+
+  @doc """
+  Updates offset after content changes when stick-to-bottom is active.
+
+  `prev` is a previous offset integer (treated as stick-on) or a meta map/keyword
+  with `:offset`, `:stick_bottom`, `:height`, and optional `:width`.
+
+  Returns `{offset, stick_bottom}`.
+  """
+  @spec viewport_follow(binary | [term], non_neg_integer | keyword | map) ::
+          {non_neg_integer, boolean}
+  def viewport_follow(content, prev)
+
+  def viewport_follow(content, offset) when is_integer(offset) do
+    viewport_follow(content, %{offset: offset, stick_bottom: true, height: 10})
+  end
+
+  def viewport_follow(content, meta) do
+    height = meta_get(meta, :height, 10) |> max(0)
+    width = meta_get(meta, :width, nil)
+    stick_bottom = meta_get(meta, :stick_bottom, true)
+    offset = meta_get(meta, :offset, 0)
+
+    line_count = length(viewport_lines(content, width))
+    max_off = viewport_max_offset(line_count, height)
+
+    cond do
+      stick_bottom ->
+        {max_off, true}
+
+      true ->
+        offset = clamp(offset, max_off)
+        {offset, offset >= max_off}
+    end
+  end
+
+  @doc "Maximum scroll offset for `line_count` visible in `height` rows."
+  @spec viewport_max_offset(non_neg_integer, non_neg_integer) :: non_neg_integer
+  def viewport_max_offset(line_count, height) when height < 0,
+    do: viewport_max_offset(line_count, 0)
+
+  def viewport_max_offset(line_count, height), do: max(0, line_count - height)
+
+  @doc """
+  Renders a multiline text area.
+
+  Options:
+
+  - `:cursor` — grapheme index (default: end)
+  - `:focused` — draw the cursor (default true)
+  - `:placeholder` — shown dimmed when empty
+  - `:max_height` — visible rows (default 6)
+  - `:width` — soft-wrap width for display
+  """
+  @spec textarea(binary, keyword) :: View.t()
+  def textarea(value, opts \\ []) when is_binary(value) do
+    graphemes = String.graphemes(value)
+    position = value |> cursor(opts) |> clamp(length(graphemes))
+    focused = Keyword.get(opts, :focused, true)
+    placeholder = Keyword.get(opts, :placeholder)
+    max_height = Keyword.get(opts, :max_height, 6) |> max(1)
+    width = Keyword.get(opts, :width)
+
+    cond do
+      not focused ->
+        textarea_plain(value, max_height, width)
+
+      value == "" and is_binary(placeholder) ->
+        View.text(placeholder, dim: true)
+
+      true ->
+        textarea_with_cursor(value, position, max_height, width)
+    end
+  end
+
+  @doc """
+  Handles one runtime event for a textarea.
+
+  Returns `{:edit, value, cursor}`, `{:submit, value}` on Enter, `:cancel` on
+  Escape, or `:ignore`. `{:shift,:enter}` and `{:alt,:enter}` insert a newline;
+  `{:paste, text}` inserts with `\r`/`\n` normalized to `\n`. Up/down move by
+  hard line.
+  """
+  @spec textarea_event(Terra.event(), binary, non_neg_integer, keyword) ::
+          {:edit, binary, non_neg_integer} | {:submit, binary} | :cancel | :ignore
+  def textarea_event(event, value, cursor, _opts \\ [])
+
+  def textarea_event({:char, grapheme}, value, cursor, _opts) do
+    {value, cursor} = insert(value, cursor, grapheme)
+    {:edit, value, cursor}
+  end
+
+  def textarea_event({:paste, text}, value, cursor, _opts) when is_binary(text) do
+    text = normalize_multiline_paste(text)
+    {value, cursor} = insert(value, cursor, text)
+    {:edit, value, cursor}
+  end
+
+  def textarea_event(event, value, cursor, _opts)
+      when event in [{:shift, :enter}, {:alt, :enter}] do
+    {value, cursor} = insert(value, cursor, "\n")
+    {:edit, value, cursor}
+  end
+
+  def textarea_event(:backspace, value, cursor, _opts) do
+    {value, cursor} = backspace(value, cursor)
+    {:edit, value, cursor}
+  end
+
+  def textarea_event(:delete, value, cursor, _opts) do
+    {value, cursor} = delete(value, cursor)
+    {:edit, value, cursor}
+  end
+
+  def textarea_event(:left, value, cursor, _opts),
+    do: {:edit, value, move_cursor(value, cursor, :left)}
+
+  def textarea_event(:right, value, cursor, _opts),
+    do: {:edit, value, move_cursor(value, cursor, :right)}
+
+  def textarea_event(:up, value, cursor, _opts),
+    do: {:edit, value, move_cursor_line(value, cursor, :up)}
+
+  def textarea_event(:down, value, cursor, _opts),
+    do: {:edit, value, move_cursor_line(value, cursor, :down)}
+
+  def textarea_event(:home, value, cursor, _opts),
+    do: {:edit, value, line_start(value, cursor)}
+
+  def textarea_event(:end, value, cursor, _opts),
+    do: {:edit, value, line_end(value, cursor)}
+
+  def textarea_event(:enter, value, _cursor, _opts), do: {:submit, value}
+  def textarea_event(:esc, _value, _cursor, _opts), do: :cancel
+  def textarea_event(_event, _value, _cursor, _opts), do: :ignore
+
+  @doc """
+  Renders a password field: each grapheme as `*`, real value unchanged in edits.
+  """
+  @spec password(binary, keyword) :: View.t()
+  def password(value, opts \\ []) when is_binary(value) do
+    mask = Keyword.get(opts, :mask, @password_mask)
+    masked = value |> String.graphemes() |> Enum.map_join(fn _ -> mask end)
+    input(masked, Keyword.put(opts, :cursor, cursor(value, opts)))
+  end
+
+  @doc "Same OutMsgs as `input_event/3-4` for a password field."
+  @spec password_event(Terra.event(), binary, non_neg_integer, keyword) ::
+          {:edit, binary, non_neg_integer} | {:submit, binary} | :cancel | :ignore
+  def password_event(event, value, cursor, opts \\ []) do
+    input_event(event, value, cursor, opts)
   end
 
   defp row_style(true, true), do: [reverse: true]
@@ -300,4 +577,256 @@ defmodule Terra.Widget do
   defp clamp(index, _length) when index < 0, do: 0
   defp clamp(index, length) when index > length, do: length
   defp clamp(index, _length), do: index
+
+  defp meta_get(meta, key, default) when is_map(meta), do: Map.get(meta, key, default)
+  defp meta_get(meta, key, default) when is_list(meta), do: Keyword.get(meta, key, default)
+
+  defp viewport_meta_line_count(meta) do
+    case meta_get(meta, :line_count, nil) do
+      count when is_integer(count) and count >= 0 ->
+        count
+
+      _ ->
+        case meta_get(meta, :content, nil) do
+          nil -> 0
+          content -> length(viewport_lines(content, meta_get(meta, :width, nil)))
+        end
+    end
+  end
+
+  defp viewport_lines(content, width) when is_binary(content) do
+    content
+    |> String.split("\n")
+    |> Enum.flat_map(&maybe_hard_wrap(&1, width))
+  end
+
+  defp viewport_lines(lines, width) when is_list(lines) do
+    lines
+    |> Enum.map(&to_string/1)
+    |> Enum.flat_map(&maybe_hard_wrap(&1, width))
+  end
+
+  defp maybe_hard_wrap(line, width) when is_integer(width) and width > 0 do
+    hard_wrap_string(line, width)
+  end
+
+  defp maybe_hard_wrap(line, _width), do: [line]
+
+  defp hard_wrap_string("", _max_w), do: [""]
+
+  defp hard_wrap_string(line, max_w) do
+    do_hard_wrap_string(line, max_w, [])
+  end
+
+  defp do_hard_wrap_string("", _max_w, []), do: [""]
+  defp do_hard_wrap_string("", _max_w, acc), do: Enum.reverse(acc)
+
+  defp do_hard_wrap_string(string, max_w, acc) do
+    {chunk, rest} = take_width_string(string, max_w)
+
+    if rest == "" do
+      Enum.reverse([chunk | acc])
+    else
+      do_hard_wrap_string(rest, max_w, [chunk | acc])
+    end
+  end
+
+  defp take_width_string(string, max_w) when max_w <= 0, do: {"", string}
+
+  defp take_width_string(string, max_w) do
+    take_width_graphemes(String.graphemes(string), max_w, [], 0)
+  end
+
+  defp take_width_graphemes([], _max_w, acc, _used), do: {Enum.join(Enum.reverse(acc)), ""}
+
+  defp take_width_graphemes([grapheme | rest], max_w, acc, used) do
+    width = Width.grapheme(grapheme)
+
+    cond do
+      used + width <= max_w ->
+        take_width_graphemes(rest, max_w, [grapheme | acc], used + width)
+
+      acc == [] ->
+        {grapheme, Enum.join(rest)}
+
+      true ->
+        {Enum.join(Enum.reverse(acc)), Enum.join([grapheme | rest])}
+    end
+  end
+
+  defp textarea_plain(value, max_height, width) do
+    value
+    |> textarea_visual_rows(width)
+    |> Enum.take(max_height)
+    |> Enum.map(fn row -> View.text(Enum.join(row)) end)
+    |> View.vstack(height: max_height)
+  end
+
+  defp textarea_with_cursor(value, position, max_height, width) do
+    rows = textarea_visual_rows(value, width)
+    {row_index, col} = cursor_visual_pos(value, position, width)
+    first = window_offset(row_index, length(rows), max_height)
+
+    rows
+    |> Enum.with_index()
+    |> Enum.drop(first)
+    |> Enum.take(max_height)
+    |> Enum.map(fn {row, index} ->
+      if index == row_index do
+        textarea_cursor_row(row, col)
+      else
+        View.text(Enum.join(row))
+      end
+    end)
+    |> View.vstack(height: max_height)
+  end
+
+  defp textarea_cursor_row(row, col) do
+    {left, right} = Enum.split(row, col)
+
+    {cursor_cell, rest} =
+      case right do
+        [head | tail] -> {head, tail}
+        [] -> {" ", []}
+      end
+
+    View.hstack([
+      View.text(Enum.join(left)),
+      View.text(cursor_cell, reverse: true),
+      View.text(Enum.join(rest))
+    ])
+  end
+
+  defp textarea_visual_rows(value, width) do
+    value
+    |> String.split("\n")
+    |> Enum.flat_map(fn line ->
+      graphemes = String.graphemes(line)
+
+      cond do
+        is_integer(width) and width > 0 and graphemes != [] ->
+          hard_wrap_graphemes(graphemes, width)
+
+        true ->
+          [graphemes]
+      end
+    end)
+    |> case do
+      [] -> [[]]
+      rows -> rows
+    end
+  end
+
+  defp hard_wrap_graphemes(graphemes, max_w) do
+    do_hard_wrap_graphemes(graphemes, max_w, [], [])
+  end
+
+  defp do_hard_wrap_graphemes([], _max_w, [], rows), do: Enum.reverse(rows)
+
+  defp do_hard_wrap_graphemes([], _max_w, current, rows),
+    do: Enum.reverse([Enum.reverse(current) | rows])
+
+  defp do_hard_wrap_graphemes([g | rest], max_w, current, rows) do
+    used = current |> Enum.join() |> Width.string()
+    width = Width.grapheme(g)
+
+    cond do
+      current == [] and width > max_w ->
+        do_hard_wrap_graphemes(rest, max_w, [], [[g] | rows])
+
+      used + width <= max_w ->
+        do_hard_wrap_graphemes(rest, max_w, [g | current], rows)
+
+      true ->
+        do_hard_wrap_graphemes([g | rest], max_w, [], [Enum.reverse(current) | rows])
+    end
+  end
+
+  defp cursor_visual_pos(value, position, width) do
+    graphemes = String.graphemes(value)
+    position = clamp(position, length(graphemes))
+    before = Enum.take(graphemes, position)
+
+    {row, col, _x} =
+      Enum.reduce(before, {0, 0, 0}, fn
+        "\n", {row, _col, _x} ->
+          {row + 1, 0, 0}
+
+        g, {row, col, x} ->
+          w = Width.grapheme(g)
+
+          if is_integer(width) and width > 0 and x > 0 and x + w > width do
+            {row + 1, 1, w}
+          else
+            {row, col + 1, x + w}
+          end
+      end)
+
+    {row, col}
+  end
+
+  defp move_cursor_line(value, cursor, direction) do
+    graphemes = String.graphemes(value)
+    cursor = clamp(cursor, length(graphemes))
+    start = line_start(value, cursor)
+    col = cursor - start
+
+    case direction do
+      :up when start == 0 ->
+        cursor
+
+      :up ->
+        prev_end = start - 1
+        prev_start = line_start(value, prev_end)
+        min(prev_start + col, prev_end)
+
+      :down ->
+        endl = line_end(value, cursor)
+
+        if endl >= length(graphemes) do
+          cursor
+        else
+          next_start = endl + 1
+          next_end = line_end(value, next_start)
+          min(next_start + col, next_end)
+        end
+    end
+  end
+
+  defp line_start(value, cursor) do
+    graphemes = String.graphemes(value)
+    cursor = clamp(cursor, length(graphemes))
+
+    graphemes
+    |> Enum.take(cursor)
+    |> Enum.reverse()
+    |> Enum.find_index(&(&1 == "\n"))
+    |> case do
+      nil -> 0
+      n -> cursor - n
+    end
+  end
+
+  defp line_end(value, cursor) do
+    graphemes = String.graphemes(value)
+    cursor = clamp(cursor, length(graphemes))
+
+    case graphemes |> Enum.drop(cursor) |> Enum.find_index(&(&1 == "\n")) do
+      nil -> length(graphemes)
+      n -> cursor + n
+    end
+  end
+
+  defp strip_newlines(text) do
+    text
+    |> String.replace("\r\n", "")
+    |> String.replace("\n", "")
+    |> String.replace("\r", "")
+  end
+
+  defp normalize_multiline_paste(text) do
+    text
+    |> String.replace("\r\n", "\n")
+    |> String.replace("\r", "\n")
+  end
 end

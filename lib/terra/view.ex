@@ -17,6 +17,7 @@ defmodule Terra.View do
 
       text("hi", fg: :green)
       text(long, wrap: :word)
+      text([{"alice", fg: :accent}, ": hello ", {"code", fg: :green}])
       vstack([a, b], gap: 1)
       hstack([left, right], align: :center)
       box(content, padding: 1, align: :center)
@@ -84,8 +85,10 @@ defmodule Terra.View do
   @ellipsis "…"
 
   @type style :: keyword
+  @type text_span :: binary | {binary, style}
+  @type text_content :: binary | [text_span]
   @type t ::
-          {:text, binary, style}
+          {:text, text_content, style}
           | {:vstack, [t], keyword}
           | {:hstack, [t], keyword}
           | {:box, t, keyword}
@@ -93,13 +96,29 @@ defmodule Terra.View do
 
   @type placement :: {non_neg_integer, non_neg_integer, binary, style}
 
-  @doc "A single line of plain text."
-  @spec text(binary) :: t
-  def text(string) when is_binary(string), do: {:text, string, []}
+  @doc """
+  Plain text, or a list of styled spans on one logical line.
 
-  @doc "Text with a style, e.g. `text(\"hi\", fg: :green, bold: true)`."
+  Span parts are binaries or `{binary, style}` tuples. Layout options such as
+  `:wrap` and `:width` belong in the second argument; paint there merges under
+  each span's own style.
+  """
+  @spec text(binary) :: t
+  @spec text([text_span]) :: t
+  def text(string)
+
+  def text(string) when is_binary(string), do: {:text, string, []}
+  def text(parts) when is_list(parts), do: {:text, normalize_spans(parts), []}
+
+  @doc "Text with style/layout opts, or styled spans with layout opts."
   @spec text(binary, style) :: t
+  @spec text([text_span], style) :: t
+  def text(string, style)
+
   def text(string, style) when is_binary(string) and is_list(style), do: {:text, string, style}
+
+  def text(parts, opts) when is_list(parts) and is_list(opts),
+    do: {:text, normalize_spans(parts), opts}
 
   @doc "Stacks children top to bottom."
   @spec vstack([t]) :: t
@@ -137,9 +156,9 @@ defmodule Terra.View do
   `:wrap` of `:word` or `:hard` and a fixed `:width` reports the wrapped height.
   """
   @spec measure(t) :: {non_neg_integer, non_neg_integer}
-  def measure({:text, string, opts}) do
-    lines = text_display_lines(string, opts, opts[:width])
-    widths = Enum.map(lines, &Width.string/1)
+  def measure({:text, content, opts}) do
+    lines = content |> text_runs(opts) |> styled_display_lines(opts, opts[:width])
+    widths = Enum.map(lines, &styled_line_width/1)
     override({Enum.max(widths, fn -> 0 end), length(lines)}, opts)
   end
 
@@ -182,19 +201,19 @@ defmodule Terra.View do
   defp do_place({:focus, _id, child}, row, col, width, height),
     do: do_place(child, row, col, width, height)
 
-  defp do_place({:text, string, opts}, row, col, width, height) do
-    style = paint_style(opts)
+  defp do_place({:text, content, opts}, row, col, width, height) do
+    runs = text_runs(content, opts)
     wrap = Keyword.get(opts, :wrap, :clip)
 
     case wrap do
       :ellipsis ->
-        place_ellipsis(string, style, row, col, width, height)
+        place_ellipsis_styled(runs, row, col, width, height)
 
       mode when mode in [:word, :hard] ->
-        place_wrapped(string, style, row, col, width, height, mode)
+        place_wrapped_styled(runs, row, col, width, height, mode)
 
       _clip ->
-        place_clipped(string, style, row, col, width, height)
+        place_clipped_styled(runs, row, col, width, height)
     end
   end
 
@@ -221,29 +240,35 @@ defmodule Terra.View do
       do_place(child, content_row, content_col, inner_width, inner_height)
   end
 
-  defp place_clipped(string, style, row, col, width, height) do
-    lines(string)
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {line, index} -> place_line(line, style, row + index, col, width) end)
-    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
-  end
-
-  defp place_wrapped(string, style, row, col, width, height, mode) do
-    string
-    |> text_display_lines([wrap: mode], width)
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {line, index} -> place_line(line, style, row + index, col, width) end)
-    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
-  end
-
-  defp place_ellipsis(string, style, row, col, width, height) do
-    marker_width = Width.string(@ellipsis)
-
-    lines(string)
+  defp place_clipped_styled(runs, row, col, width, height) do
+    runs
+    |> styled_lines()
     |> Enum.with_index()
     |> Enum.flat_map(fn {line, index} ->
-      truncated = ellipsis_line(line, width, marker_width)
-      place_line(truncated, style, row + index, col, width)
+      place_styled_line(line, row + index, col, width)
+    end)
+    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
+  end
+
+  defp place_wrapped_styled(runs, row, col, width, height, mode) do
+    runs
+    |> styled_display_lines([wrap: mode], width)
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {line, index} ->
+      place_styled_line(line, row + index, col, width)
+    end)
+    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
+  end
+
+  defp place_ellipsis_styled(runs, row, col, width, height) do
+    marker_width = Width.string(@ellipsis)
+
+    runs
+    |> styled_lines()
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {line, index} ->
+      truncated = ellipsis_styled_line(line, width, marker_width)
+      place_styled_line(truncated, row + index, col, width)
     end)
     |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
   end
@@ -406,131 +431,200 @@ defmodule Terra.View do
 
   defp paint_style(opts), do: Keyword.drop(opts, @layout_keys)
 
-  defp text_display_lines(string, opts, width) do
+  defp normalize_spans(parts) do
+    Enum.map(parts, fn
+      {text, style} when is_binary(text) and is_list(style) ->
+        {text, Keyword.drop(style, @layout_keys)}
+
+      text when is_binary(text) ->
+        {text, []}
+    end)
+  end
+
+  defp text_runs(content, opts) when is_binary(content), do: [{content, paint_style(opts)}]
+
+  defp text_runs(parts, opts) when is_list(parts) do
+    outer = paint_style(opts)
+
+    Enum.map(parts, fn
+      {text, style} when is_binary(text) and is_list(style) ->
+        {text, Keyword.merge(outer, Keyword.drop(style, @layout_keys))}
+
+      text when is_binary(text) ->
+        {text, outer}
+    end)
+  end
+
+  defp expand_runs(runs) do
+    Enum.flat_map(runs, fn {text, style} ->
+      text
+      |> String.graphemes()
+      |> Enum.map(&{&1, style})
+    end)
+  end
+
+  defp styled_lines(runs), do: runs |> expand_runs() |> split_styled_newlines()
+
+  defp split_styled_newlines([]), do: [[]]
+
+  defp split_styled_newlines(graphemes) do
+    {lines, current} =
+      Enum.reduce(graphemes, {[], []}, fn
+        {"\n", _style}, {lines, current} -> {[Enum.reverse(current) | lines], []}
+        pair, {lines, current} -> {lines, [pair | current]}
+      end)
+
+    Enum.reverse([Enum.reverse(current) | lines])
+  end
+
+  defp styled_display_lines(runs, opts, width) do
     wrap = Keyword.get(opts, :wrap, :clip)
+    lines = styled_lines(runs)
 
     case {wrap, width} do
       {mode, w} when mode in [:word, :hard] and is_integer(w) ->
-        string
-        |> lines()
-        |> Enum.flat_map(&wrap_line(&1, max(w, 0), mode))
+        Enum.flat_map(lines, &wrap_styled_line(&1, max(w, 0), mode))
 
       _ ->
-        lines(string)
+        lines
     end
   end
 
-  defp wrap_line(_line, max_w, _mode) when max_w <= 0, do: []
-  defp wrap_line("", _max_w, _mode), do: [""]
+  defp wrap_styled_line(_line, max_w, _mode) when max_w <= 0, do: []
+  defp wrap_styled_line([], _max_w, _mode), do: [[]]
 
-  defp wrap_line(line, max_w, :hard), do: hard_wrap(line, max_w)
+  defp wrap_styled_line(line, max_w, :hard), do: hard_wrap_styled(line, max_w)
 
-  defp wrap_line(line, max_w, :word) do
+  defp wrap_styled_line(line, max_w, :word) do
     line
-    |> String.split(" ")
-    |> word_wrap(max_w, [], "")
+    |> split_styled_words()
+    |> word_wrap_styled(max_w, [], [])
   end
 
-  defp word_wrap([], _max_w, lines, ""), do: Enum.reverse(lines)
-  defp word_wrap([], _max_w, lines, current), do: Enum.reverse([current | lines])
+  defp split_styled_words(line) do
+    {words, current} =
+      Enum.reduce(line, {[], []}, fn
+        {" ", _style}, {words, current} ->
+          {[Enum.reverse(current) | words], []}
 
-  defp word_wrap([word | rest], max_w, lines, "") do
-    if Width.string(word) <= max_w do
-      word_wrap(rest, max_w, lines, word)
+        pair, {words, current} ->
+          {words, [pair | current]}
+      end)
+
+    Enum.reverse([Enum.reverse(current) | words])
+  end
+
+  defp word_wrap_styled([], _max_w, lines, []), do: Enum.reverse(lines)
+  defp word_wrap_styled([], _max_w, lines, current), do: Enum.reverse([current | lines])
+
+  defp word_wrap_styled([word | rest], max_w, lines, []) do
+    if styled_line_width(word) <= max_w do
+      word_wrap_styled(rest, max_w, lines, word)
     else
-      {chunk, remain} = take_width(word, max_w)
+      {chunk, remain} = take_styled_width(word, max_w)
 
-      if remain == "" do
-        word_wrap(rest, max_w, lines, chunk)
+      if remain == [] do
+        word_wrap_styled(rest, max_w, lines, chunk)
       else
-        word_wrap([remain | rest], max_w, [chunk | lines], "")
+        word_wrap_styled([remain | rest], max_w, [chunk | lines], [])
       end
     end
   end
 
-  defp word_wrap([word | rest], max_w, lines, current) do
-    candidate = current <> " " <> word
+  defp word_wrap_styled([word | rest], max_w, lines, current) do
+    space = [{" ", styled_pair_style(current)}]
+    candidate = current ++ space ++ word
 
     cond do
-      Width.string(candidate) <= max_w ->
-        word_wrap(rest, max_w, lines, candidate)
+      styled_line_width(candidate) <= max_w ->
+        word_wrap_styled(rest, max_w, lines, candidate)
 
-      Width.string(word) <= max_w ->
-        word_wrap(rest, max_w, [current | lines], word)
+      styled_line_width(word) <= max_w ->
+        word_wrap_styled(rest, max_w, [current | lines], word)
 
       true ->
-        {chunk, remain} = take_width(word, max_w)
+        {chunk, remain} = take_styled_width(word, max_w)
 
-        if remain == "" do
-          word_wrap(rest, max_w, [current | lines], chunk)
+        if remain == [] do
+          word_wrap_styled(rest, max_w, [current | lines], chunk)
         else
-          word_wrap([remain | rest], max_w, [chunk, current | lines], "")
+          word_wrap_styled([remain | rest], max_w, [chunk, current | lines], [])
         end
     end
   end
 
-  defp hard_wrap("", _max_w), do: [""]
-  defp hard_wrap(line, max_w), do: do_hard_wrap(line, max_w, [])
+  defp styled_pair_style([{_g, style} | _]), do: style
+  defp styled_pair_style([]), do: []
 
-  defp do_hard_wrap("", _max_w, []), do: [""]
-  defp do_hard_wrap("", _max_w, acc), do: Enum.reverse(acc)
+  defp hard_wrap_styled(line, max_w), do: do_hard_wrap_styled(line, max_w, [])
 
-  defp do_hard_wrap(string, max_w, acc) do
-    {chunk, rest} = take_width(string, max_w)
+  defp do_hard_wrap_styled([], _max_w, []), do: [[]]
+  defp do_hard_wrap_styled([], _max_w, acc), do: Enum.reverse(acc)
 
-    if rest == "" do
+  defp do_hard_wrap_styled(graphemes, max_w, acc) do
+    {chunk, rest} = take_styled_width(graphemes, max_w)
+
+    if rest == [] do
       Enum.reverse([chunk | acc])
     else
-      do_hard_wrap(rest, max_w, [chunk | acc])
+      do_hard_wrap_styled(rest, max_w, [chunk | acc])
     end
   end
 
-  defp take_width(string, max_w) when max_w <= 0, do: {"", string}
+  defp take_styled_width(graphemes, max_w) when max_w <= 0, do: {[], graphemes}
 
-  defp take_width(string, max_w) do
-    take_graphemes(String.graphemes(string), max_w, [], 0)
+  defp take_styled_width(graphemes, max_w) do
+    take_styled_graphemes(graphemes, max_w, [], 0)
   end
 
-  defp take_graphemes([], _max_w, acc, _used), do: {Enum.join(Enum.reverse(acc)), ""}
+  defp take_styled_graphemes([], _max_w, acc, _used), do: {Enum.reverse(acc), []}
 
-  defp take_graphemes([grapheme | rest], max_w, acc, used) do
+  defp take_styled_graphemes([{grapheme, style} | rest], max_w, acc, used) do
     width = Width.grapheme(grapheme)
 
     cond do
       used + width <= max_w ->
-        take_graphemes(rest, max_w, [grapheme | acc], used + width)
+        take_styled_graphemes(rest, max_w, [{grapheme, style} | acc], used + width)
 
       acc == [] ->
-        {grapheme, Enum.join(rest)}
+        {[{grapheme, style}], rest}
 
       true ->
-        {Enum.join(Enum.reverse(acc)), Enum.join([grapheme | rest])}
+        {Enum.reverse(acc), [{grapheme, style} | rest]}
     end
   end
 
-  defp ellipsis_line(_line, width, _marker_width) when width <= 0, do: ""
+  defp ellipsis_styled_line(_line, width, _marker_width) when width <= 0, do: []
 
-  defp ellipsis_line(line, width, marker_width) do
-    if Width.string(line) <= width do
+  defp ellipsis_styled_line(line, width, marker_width) do
+    if styled_line_width(line) <= width do
       line
     else
       keep = max(width - marker_width, 0)
 
-      if keep == 0 do
-        if marker_width <= width, do: @ellipsis, else: ""
-      else
-        {chunk, _} = take_width(line, keep)
-        chunk <> @ellipsis
+      cond do
+        keep == 0 and marker_width <= width ->
+          [{@ellipsis, styled_pair_style(line)}]
+
+        keep == 0 ->
+          []
+
+        true ->
+          {chunk, _} = take_styled_width(line, keep)
+          chunk ++ [{@ellipsis, styled_pair_style(chunk)}]
       end
     end
   end
 
-  defp place_line(line, style, row, col, width) do
+  defp styled_line_width(line) do
+    Enum.reduce(line, 0, fn {grapheme, _style}, total -> total + Width.grapheme(grapheme) end)
+  end
+
+  defp place_styled_line(line, row, col, width) do
     right = col + width
 
     line
-    |> String.graphemes()
-    |> Enum.reduce({[], col}, fn grapheme, {acc, x} ->
+    |> Enum.reduce({[], col}, fn {grapheme, style}, {acc, x} ->
       grapheme_width = Width.grapheme(grapheme)
 
       if x + grapheme_width > right do
@@ -633,8 +727,6 @@ defmodule Terra.View do
 
   defp inner_range(first, last) when first > last, do: []
   defp inner_range(first, last), do: first..last
-
-  defp lines(string), do: String.split(string, "\n")
 
   defp gap(opts), do: max(Keyword.get(opts, :gap, 0), 0)
 

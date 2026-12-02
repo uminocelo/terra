@@ -186,6 +186,113 @@ defmodule Terra.WidgetTest do
     end
   end
 
+  describe "viewport/2" do
+    test "shows a window of lines at the given offset" do
+      content = Enum.join(Enum.map(1..6, &"L#{&1}"), "\n")
+      snapshot = text(Widget.viewport(content, offset: 2, height: 2, stick_bottom: false), 4, 2)
+
+      assert snapshot == "L3\nL4"
+    end
+
+    test "stick_bottom snaps to the last page" do
+      content = Enum.join(Enum.map(1..5, &"L#{&1}"), "\n")
+      snapshot = text(Widget.viewport(content, offset: 0, height: 2, stick_bottom: true), 4, 2)
+
+      assert snapshot == "L4\nL5"
+    end
+
+    test "accepts a list of lines and clamps offset" do
+      snapshot =
+        text(Widget.viewport(["a", "b", "c"], offset: 99, height: 2, stick_bottom: false), 4, 2)
+
+      assert snapshot == "b\nc"
+    end
+  end
+
+  describe "viewport_event/3 and viewport_follow/2" do
+    test "up and down change offset and clear stick when leaving the bottom" do
+      meta = [height: 2, line_count: 5, stick_bottom: true]
+
+      assert Widget.viewport_event(:up, 3, meta) == {:scroll, 2, false}
+      assert Widget.viewport_event(:down, 2, meta) == {:scroll, 3, true}
+      assert Widget.viewport_event(:page_up, 3, meta) == {:scroll, 1, false}
+      assert Widget.viewport_event(:page_down, 0, meta) == {:scroll, 2, false}
+      assert Widget.viewport_event(:page_down, 2, meta) == {:scroll, 3, true}
+      assert Widget.viewport_event(:left, 1, meta) == :ignore
+    end
+
+    test "manual scroll disables stick until follow returns to bottom" do
+      content = "a\nb\nc\nd\ne"
+      meta = %{offset: 3, stick_bottom: true, height: 2}
+
+      assert {:scroll, 2, false} = Widget.viewport_event(:up, 3, Map.put(meta, :line_count, 5))
+
+      assert Widget.viewport_follow(content, %{offset: 2, stick_bottom: false, height: 2}) ==
+               {2, false}
+
+      grown = content <> "\nf\ng"
+
+      assert Widget.viewport_follow(grown, %{offset: 2, stick_bottom: false, height: 2}) ==
+               {2, false}
+
+      assert Widget.viewport_follow(grown, %{offset: 2, stick_bottom: true, height: 2}) ==
+               {5, true}
+
+      assert {:scroll, 5, true} =
+               Widget.viewport_event(:down, 4, height: 2, line_count: 7)
+    end
+
+    test "follow clamps when content shrinks" do
+      assert Widget.viewport_follow("only", %{offset: 4, stick_bottom: false, height: 2}) ==
+               {0, true}
+    end
+  end
+
+  describe "textarea/2 and textarea_event/3" do
+    test "paste inserts text and shift/alt enter insert a newline" do
+      assert Widget.textarea_event({:paste, "hi\r\nthere"}, "", 0) ==
+               {:edit, "hi\nthere", 8}
+
+      assert Widget.textarea_event({:shift, :enter}, "ab", 1) == {:edit, "a\nb", 2}
+      assert Widget.textarea_event({:alt, :enter}, "ab", 2) == {:edit, "ab\n", 3}
+      assert Widget.textarea_event(:enter, "ab", 2) == {:submit, "ab"}
+      assert Widget.textarea_event(:esc, "ab", 2) == :cancel
+    end
+
+    test "arrows home end and delete edit across lines" do
+      assert Widget.textarea_event(:down, "ab\ncd", 1) == {:edit, "ab\ncd", 4}
+      assert Widget.textarea_event(:up, "ab\ncd", 4) == {:edit, "ab\ncd", 1}
+      assert Widget.textarea_event(:home, "ab\ncd", 4) == {:edit, "ab\ncd", 3}
+      assert Widget.textarea_event(:end, "ab\ncd", 3) == {:edit, "ab\ncd", 5}
+      assert Widget.textarea_event(:delete, "ab\ncd", 1) == {:edit, "a\ncd", 1}
+      assert Widget.textarea_event({:char, "x"}, "a", 1) == {:edit, "ax", 2}
+    end
+
+    test "renders multiple lines with a cursor cell" do
+      placements = View.place(Widget.textarea("ab\nc", cursor: 1, max_height: 3), {0, 0}, {6, 3})
+
+      assert Enum.any?(placements, fn {_r, _c, g, s} -> g == "b" and s == [reverse: true] end)
+      assert Enum.any?(placements, fn {_r, _c, g, _s} -> g == "c" end)
+    end
+  end
+
+  describe "password/2 and password_event/3" do
+    test "masks graphemes in the render and keeps the real value in edits" do
+      snapshot = text(Widget.password("secret", cursor: 2), 8, 1)
+      assert snapshot == "******"
+      refute snapshot =~ "secret"
+      refute snapshot =~ "e"
+
+      placements = View.place(Widget.password("ab", cursor: 1), {0, 0}, {4, 1})
+      assert Enum.any?(placements, fn {_r, _c, g, s} -> g == "*" and s == [reverse: true] end)
+      refute Enum.any?(placements, fn {_r, _c, g, _s} -> g in ["a", "b"] end)
+
+      assert Widget.password_event({:char, "x"}, "ab", 2) == {:edit, "abx", 3}
+      assert Widget.password_event(:enter, "ab", 2) == {:submit, "ab"}
+      assert Widget.password_event({:paste, "yz"}, "a", 1) == {:edit, "ayz", 3}
+    end
+  end
+
   describe "widgets in a headless app" do
     test "list moves with key sequences and reports the choice" do
       machine = Terra.Test.start(Terra.WidgetTest.ListApp, width: 12, height: 5)
