@@ -348,4 +348,86 @@ defmodule Terra.WidgetTest do
       assert_receive {:DOWN, ^ref, :process, ^machine, :normal}
     end
   end
+
+  describe "tabs/2 and tabs_event/3" do
+    test "highlights the selected tab" do
+      placements = View.place(Widget.tabs(["One", "Two"], selected: 1), {0, 0}, {20, 1})
+
+      assert Enum.any?(placements, fn {_r, _c, g, s} -> g == "T" and s == [reverse: true] end)
+      refute Enum.any?(placements, fn {_r, _c, g, s} -> g == "O" and s == [reverse: true] end)
+      assert text(Widget.tabs([{:a, "One"}, {:b, "Two"}], selected: 0), 20, 1) =~ "One"
+    end
+
+    test "cycles selection and reports chosen" do
+      assert Widget.tabs_event(:right, 0, 3) == {:select, 1}
+      assert Widget.tabs_event(:left, 0, 3) == {:select, 2}
+      assert Widget.tabs_event(:tab, 2, 3) == {:select, 0}
+      assert Widget.tabs_event({:ctrl, :tab}, 0, 3) == {:select, 2}
+      assert Widget.tabs_event(:enter, 1, 3) == {:chosen, 1}
+      assert Widget.tabs_event(:up, 1, 3) == :ignore
+      assert Widget.tabs_event(:right, 0, 0) == :ignore
+    end
+  end
+
+  describe "status_bar/2 and footer/2" do
+    test "joins segments and supports left/right clusters" do
+      assert text(Widget.status_bar(["ready", "q quit"]), 20, 1) == "ready │ q quit"
+
+      snapshot =
+        text(Widget.status_bar([{:left, ["L"]}, {:right, ["R"]}], width: 10), 10, 1)
+
+      assert String.starts_with?(snapshot, "L")
+      assert String.ends_with?(snapshot, "R")
+      assert text(Widget.footer(["hint"]), 10, 1) == "hint"
+
+      # Reversed cluster order and non-list cluster items.
+      assert text(
+               Widget.status_bar([{:right, "R"}, {:left, "L"}], width: 10),
+               10,
+               1
+             ) == "L        R"
+    end
+  end
+
+  describe "modal/2 and modal_event/2" do
+    test "confirm renders and maps keys" do
+      snapshot = text(Widget.modal("Delete?", kind: :confirm), 40, 8)
+
+      assert snapshot =~ "Confirm"
+      assert snapshot =~ "Delete?"
+      assert snapshot =~ "y/enter"
+
+      assert Widget.modal_event(:enter, %{kind: :confirm}) == :confirm
+      assert Widget.modal_event({:char, "y"}, %{kind: :confirm}) == :confirm
+      assert Widget.modal_event({:char, "n"}, %{kind: :confirm}) == :cancel
+      assert Widget.modal_event(:esc, %{kind: :confirm}) == :cancel
+      assert Widget.modal_event(:left, %{kind: :confirm}) == :ignore
+    end
+
+    test "prompt edits through input helpers" do
+      snapshot =
+        text(Widget.modal("Name:", kind: :prompt, value: "ab", cursor: 1), 40, 8)
+
+      assert snapshot =~ "Prompt"
+      assert snapshot =~ "Name:"
+      assert snapshot =~ "ab"
+
+      state = %{kind: :prompt, value: "ab", cursor: 2}
+      assert Widget.modal_event({:char, "c"}, state) == {:edit, "abc", 3}
+      assert Widget.modal_event(:enter, state) == {:submit, "ab"}
+      assert Widget.modal_event(:esc, state) == :cancel
+    end
+
+    test "error dismisses on enter or esc" do
+      snapshot = text(Widget.modal("Boom", kind: :error), 40, 8)
+
+      assert snapshot =~ "Error"
+      assert snapshot =~ "Boom"
+      assert snapshot =~ "dismiss"
+
+      assert Widget.modal_event(:enter, %{kind: :error}) == :dismiss
+      assert Widget.modal_event(:esc, %{kind: :error}) == :dismiss
+      assert Widget.modal_event({:char, "x"}, %{kind: :error}) == :ignore
+    end
+  end
 end

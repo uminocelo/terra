@@ -466,4 +466,96 @@ defmodule Terra.ViewTest do
       assert {1, 4, "w", []} in placements
     end
   end
+
+  describe "spacer/1" do
+    test "measures as 0x0 and defaults to grow 1" do
+      assert View.measure(View.spacer()) == {0, 0}
+      assert elem(View.spacer(), 1)[:grow] == 1
+      assert View.place(View.spacer(), {0, 0}, {4, 2}) == []
+    end
+
+    test "pushes a sibling to the bottom of a vstack" do
+      view =
+        View.vstack([
+          View.text("top"),
+          View.spacer(),
+          View.text("bottom")
+        ])
+
+      placements = View.place(view, {0, 0}, {6, 5})
+
+      assert {0, 0, "t", []} in placements
+      assert {4, 0, "b", []} in placements
+      refute Enum.any?(placements, fn {row, _, _, _} -> row in 1..3 end)
+    end
+
+    test "pushes a sibling to the end of an hstack" do
+      view =
+        View.hstack([
+          View.text("L"),
+          View.spacer(),
+          View.text("R")
+        ])
+
+      placements = View.place(view, {0, 0}, {8, 1})
+
+      assert {0, 0, "L", []} in placements
+      assert {0, 7, "R", []} in placements
+    end
+  end
+
+  describe "overlay/3" do
+    test "measure equals the base size" do
+      base = View.box(View.text("main"), width: 10, height: 4)
+      layer = View.text("X")
+      assert View.measure(View.overlay(base, layer)) == View.measure(base)
+      assert View.measure(View.overlay(base, layer, width: 12, height: 6)) == {12, 6}
+    end
+
+    test "layers paint above the base and later placements win" do
+      base = View.text("AAAA")
+      layer = View.text("BB")
+      view = View.overlay(base, {layer, [row: 0, col: 1]})
+
+      placements = View.place(view, {0, 0}, {4, 1})
+      snapshot = Terra.Test.render(view, width: 4, height: 1)
+
+      assert {0, 0, "A", []} in placements
+      assert {0, 1, "B", []} in placements
+      assert {0, 2, "B", []} in placements
+      assert {0, 3, "A", []} in placements
+      assert snapshot == "ABBA"
+    end
+
+    test "accepts a list of layers with absolute offsets" do
+      view =
+        View.overlay(View.text("........"), [
+          {View.text("1"), [row: 0, col: 0]},
+          {View.text("2"), [row: 0, col: 7]}
+        ])
+
+      assert Terra.Test.render(view, width: 8, height: 1) == "1......2"
+    end
+
+    test "layer rect covers the base (opaque fill under boxes)" do
+      base =
+        View.vstack([View.text("ZZZZZZZZZZ"), View.text("ZZZZZZZZZZ"), View.text("ZZZZZZZZZZ")])
+
+      layer = Terra.Widget.modal("Hi", kind: :confirm, title: "Confirm")
+      {lw, lh} = View.measure(layer)
+      view = View.overlay(base, {layer, [row: 0, col: 0, width: lw, height: lh]})
+
+      snapshot = Terra.Test.render(view, width: max(lw, 10), height: max(lh, 3))
+      # Modal body padding must not show the Z base through empty cells.
+      refute snapshot =~ "ZHi"
+      refute snapshot =~ "ZZZZZZZZZZ"
+      assert snapshot =~ "Hi"
+      assert snapshot =~ "Confirm"
+    end
+
+    test "row/col on overlay/3 position a bare layer view" do
+      view = View.overlay(View.text("AAAA"), View.text("B"), row: 0, col: 2)
+      assert Terra.Test.render(view, width: 4, height: 1) == "AABA"
+    end
+  end
 end

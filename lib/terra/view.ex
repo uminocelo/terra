@@ -3,8 +3,9 @@ defmodule Terra.View do
   Layout primitives: plain data, measured and placed with no terminal involved.
 
   A view is a tagged tuple. Building one touches nothing: `text/2`, `vstack/2`,
-  `hstack/2` and `box/2` just assemble data. `measure/1` returns the natural size in
-  cells, and `place/3` turns a view into a flat list of placements for a renderer:
+  `hstack/2`, `box/2`, `spacer/1` and `overlay/3` just assemble data. `measure/1`
+  returns the natural size in cells, and `place/3` turns a view into a flat list of
+  placements for a renderer:
 
       {row, col, grapheme, style}
 
@@ -22,6 +23,9 @@ defmodule Terra.View do
       hstack([left, right], align: :center)
       box(content, padding: 1, align: :center)
       box(chat, grow: 1, min_width: 20)
+      spacer()
+      overlay(main, modal_layer)
+      overlay(main, [{toast, row: 0, col: 2}])
 
   Options:
 
@@ -39,6 +43,7 @@ defmodule Terra.View do
   | `:padding` | `box` | integer or `[top:, right:, bottom:, left:]`, default 0 |
   | `:border` | `box` | `:single` (default), `:double`, `:rounded`, `:thick`, `:ascii`, or `false` |
   | `:title` | `box` | a label placed on the top border |
+  | `:row`, `:col` | overlay layers | 0-based offset of a layer inside the overlay box |
 
   `box/1` accepts one view or a list; a list is stacked vertically, so
   `box([a, b])` is `box(vstack([a, b]))`. A `:title` is drawn into the top border
@@ -52,6 +57,14 @@ defmodule Terra.View do
   natural/fixed sizes and gaps. `hstack` distributes columns; `vstack` distributes
   rows. Weights are proportional. Min/max clamp the assigned size; when mins exceed
   the available space, mins are assigned in order and later children may get 0.
+
+  `spacer/1` is a zero-size grow child (`grow: 1` by default). In a `vstack` it
+  takes leftover height; in an `hstack` leftover width. Placement paints nothing.
+
+  `overlay/3` paints `base` first, then each layer on top. Later placements win in
+  the renderer, so layers cover the base. `measure/1` uses the base size only.
+  Each layer may set `:row`/`:col` (and optional `:width`/`:height`) for absolute
+  placement inside the overlay box.
   """
 
   alias Terra.Width
@@ -87,11 +100,14 @@ defmodule Terra.View do
   @type style :: keyword
   @type text_span :: binary | {binary, style}
   @type text_content :: binary | [text_span]
+  @type layer :: {t, keyword}
   @type t ::
           {:text, text_content, style}
           | {:vstack, [t], keyword}
           | {:hstack, [t], keyword}
           | {:box, t, keyword}
+          | {:spacer, keyword}
+          | {:overlay, t, [layer], keyword}
           | {:focus, term, t}
 
   @type placement :: {non_neg_integer, non_neg_integer, binary, style}
@@ -150,6 +166,49 @@ defmodule Terra.View do
   def box(view, opts) when is_list(opts), do: {:box, view, opts}
 
   @doc """
+  A flexible empty child that absorbs leftover main-axis space.
+
+  Natural size is `0×0` (unless `:width`/`:height` override). Defaults to
+  `grow: 1`. Placement paints nothing.
+  """
+  @spec spacer() :: t
+  @spec spacer(keyword) :: t
+  def spacer(opts \\ [])
+
+  def spacer(opts) when is_list(opts), do: {:spacer, Keyword.put_new(opts, :grow, 1)}
+
+  @doc """
+  Stacks layers above a base view. Later layers paint over earlier ones.
+
+  `layer_or_layers` is one view, one `{view, opts}` pair, or a list of either.
+  Layer opts: `:row`, `:col` (0-based offsets from the overlay origin), and
+  optional `:width`/`:height` for the layer place box (default: natural size,
+  clamped to the remaining overlay area).
+
+  `measure/1` equals `measure(base)`; layers do not expand the natural size.
+  """
+  @spec overlay(t, t | layer | [t | layer]) :: t
+  def overlay(base, layer_or_layers), do: overlay(base, layer_or_layers, [])
+
+  @doc "An overlay with options on the overlay itself (size, grow, …)."
+  @spec overlay(t, t | layer | [t | layer], keyword) :: t
+  def overlay(base, {view, layer_opts}, opts)
+      when is_tuple(view) and is_list(layer_opts) and is_list(opts) do
+    {:overlay, base, [{view, layer_opts}], opts}
+  end
+
+  def overlay(base, layers, opts) when is_list(layers) and is_list(opts) do
+    {:overlay, base, normalize_layers(layers), opts}
+  end
+
+  def overlay(base, layer, opts) when is_tuple(layer) and is_list(opts) do
+    # `:row`/`:col` on the 3rd arg position the single layer (common footgun).
+    # Use `{layer, [width: …, height: …]}` for layer box size; remaining opts size the overlay.
+    {layer_opts, overlay_opts} = Keyword.split(opts, [:row, :col])
+    {:overlay, base, [{layer, layer_opts}], overlay_opts}
+  end
+
+  @doc """
   Natural size in `{columns, rows}`.
 
   Fixed `:width`/`:height` options override the natural size. Text with
@@ -170,6 +229,12 @@ defmodule Terra.View do
   def measure({:hstack, children, opts}) do
     {width, height} = stack_size(children, :horizontal, opts)
     override({width, height}, opts)
+  end
+
+  def measure({:spacer, opts}), do: override({0, 0}, opts)
+
+  def measure({:overlay, base, _layers, opts}) do
+    override(measure(base), opts)
   end
 
   def measure({:focus, _id, child}), do: measure(child)
@@ -201,6 +266,8 @@ defmodule Terra.View do
   defp do_place({:focus, _id, child}, row, col, width, height),
     do: do_place(child, row, col, width, height)
 
+  defp do_place({:spacer, _opts}, _row, _col, _width, _height), do: []
+
   defp do_place({:text, content, opts}, row, col, width, height) do
     runs = text_runs(content, opts)
     wrap = Keyword.get(opts, :wrap, :clip)
@@ -223,6 +290,17 @@ defmodule Terra.View do
   defp do_place({:hstack, children, opts}, row, col, width, height),
     do: place_hstack(children, opts, row, col, width, height)
 
+  defp do_place({:overlay, base, layers, _opts}, row, col, width, height) do
+    base_placements = do_place(base, row, col, width, height)
+
+    layer_placements =
+      Enum.flat_map(layers, fn {layer, layer_opts} ->
+        place_overlay_layer(layer, layer_opts, row, col, width, height)
+      end)
+
+    base_placements ++ layer_placements
+  end
+
   defp do_place({:box, child, opts}, row, col, width, height) do
     {glyphs, {top, right, bottom, left}} = frame(opts)
     border = border_width(glyphs)
@@ -238,6 +316,41 @@ defmodule Terra.View do
 
     border_placements(glyphs, opts[:title], row, col, width, height) ++
       do_place(child, content_row, content_col, inner_width, inner_height)
+  end
+
+  defp place_overlay_layer(layer, layer_opts, row, col, width, height) do
+    layer_row = non_neg(Keyword.get(layer_opts, :row, 0), 0)
+    layer_col = non_neg(Keyword.get(layer_opts, :col, 0), 0)
+    {natural_w, natural_h} = measure(layer)
+    avail_w = max(width - layer_col, 0)
+    avail_h = max(height - layer_row, 0)
+
+    layer_w =
+      layer_opts
+      |> Keyword.get(:width, natural_w)
+      |> min(avail_w)
+      |> max(0)
+
+    layer_h =
+      layer_opts
+      |> Keyword.get(:height, natural_h)
+      |> min(avail_h)
+      |> max(0)
+
+    origin_row = row + layer_row
+    origin_col = col + layer_col
+    # Fill the layer rect so empty box padding covers the base (opaque overlay).
+    fill_rect(origin_row, origin_col, layer_w, layer_h) ++
+      do_place(layer, origin_row, origin_col, layer_w, layer_h)
+  end
+
+  defp fill_rect(_row, _col, width, _height) when width <= 0, do: []
+  defp fill_rect(_row, _col, _width, height) when height <= 0, do: []
+
+  defp fill_rect(row, col, width, height) do
+    for r <- 0..(height - 1), c <- 0..(width - 1) do
+      {row + r, col + c, " ", []}
+    end
   end
 
   defp place_clipped_styled(runs, row, col, width, height) do
@@ -427,7 +540,19 @@ defmodule Terra.View do
   defp view_opts({:vstack, _children, opts}), do: opts
   defp view_opts({:hstack, _children, opts}), do: opts
   defp view_opts({:box, _child, opts}), do: opts
+  defp view_opts({:spacer, opts}), do: opts
+  defp view_opts({:overlay, _base, _layers, opts}), do: opts
   defp view_opts({:focus, _id, child}), do: view_opts(child)
+
+  defp normalize_layers(layers) do
+    Enum.map(layers, fn
+      {view, layer_opts} when is_tuple(view) and is_list(layer_opts) ->
+        {view, layer_opts}
+
+      view when is_tuple(view) ->
+        {view, []}
+    end)
+  end
 
   defp paint_style(opts), do: Keyword.drop(opts, @layout_keys)
 
