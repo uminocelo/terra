@@ -35,8 +35,8 @@ defmodule Terra do
   Marks a module as a Terra app.
 
   Adds `@behaviour Terra.App`, imports `Terra.View` so `text/2`, `vstack/2`,
-  `hstack/2` and `box/2` are available unqualified, and defines an overridable
-  `event_to_msg/2` that passes events through unchanged.
+  `hstack/2`, `box/2`, `spacer/1` and `overlay/3` are available unqualified, and
+  defines an overridable `event_to_msg/2` that passes events through unchanged.
   """
   defmacro __using__(_opts) do
     quote do

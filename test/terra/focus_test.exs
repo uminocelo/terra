@@ -46,6 +46,19 @@ defmodule Terra.FocusTest do
       assert Focus.ids(View.vstack([View.text("a"), View.text("b")])) == []
     end
 
+    test "walks spacer and overlay children" do
+      view =
+        View.overlay(
+          View.vstack([
+            Focus.focus(:base, View.text("base")),
+            View.spacer()
+          ]),
+          Focus.focus(:layer, View.text("layer"))
+        )
+
+      assert Focus.ids(view) == [:base, :layer]
+    end
+
     test "a focus marker is transparent for measure and place" do
       plain = View.text("hi")
       marked = Focus.focus(:x, plain)

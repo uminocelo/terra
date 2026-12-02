@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Terra 1.3 app chrome** (US-9):
+  - `View.spacer/1` — zero-size grow child for pushing siblings in stacks.
+  - `View.overlay/3` — base + absolute layers (later placements paint on top);
+    measure equals the base; layer rects fill opaque before place.
+  - Widgets: `tabs/2` + `tabs_event/3`, `status_bar/2` / `footer/2`,
+    `modal/2` + `modal_event/2` (confirm / prompt / error). Parent-owned only.
+
 - **Mouse events and key modifiers** (US-8):
   - SGR mouse reporting on Terminal enter (`1000h`/`1006h`); disabled on restore
     (modes torn down before leaving the alt screen).

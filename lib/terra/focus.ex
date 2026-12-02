@@ -31,6 +31,12 @@ defmodule Terra.Focus do
   def ids({:vstack, children, _opts}), do: Enum.flat_map(children, &ids/1)
   def ids({:hstack, children, _opts}), do: Enum.flat_map(children, &ids/1)
   def ids({:box, child, _opts}), do: ids(child)
+  def ids({:spacer, _opts}), do: []
+
+  def ids({:overlay, base, layers, _opts}) do
+    ids(base) ++ Enum.flat_map(layers, fn {view, _opts} -> ids(view) end)
+  end
+
   def ids({:text, _string, _style}), do: []
 
   @doc "Returns the id after `current`, wrapping. `nil` starts at the first id."
