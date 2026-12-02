@@ -458,7 +458,7 @@ end
 - `Terra.Widget.spinner/2` + `spinner_frame/2` — advances with a tick
 - `Terra.Widget.input/2` + `input_event/3` — insert, backspace, cursor, `{:submit, value}`
 - `Terra.Focus` — mark children with `focus/2`; Tab moves forward, Shift-Tab
-  (`{:ctrl, :tab}`) moves backward, and only marked children participate
+  (`{:shift, :tab}`) moves backward, and only marked children participate
 - `Terra.Theme` — `%{fg:, bg:, accent:, border:}`; use `fg: :accent` in a style and
   borders pick up `:border`. The default theme resolves every token to nothing
 

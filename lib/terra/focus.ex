@@ -18,7 +18,7 @@ defmodule Terra.Focus do
       def event_to_msg(event, state), do: Focus.event(event, Focus.ids(view_of(state)), state.focus)
 
   `event/3` returns `{:focus, id}` for Tab and Shift-Tab, or `:ignore`. Shift-Tab
-  arrives as `{:ctrl, :tab}` because the runtime event union has no shift modifier.
+  is `{:shift, :tab}` (CSI `Z`); `{:ctrl, :tab}` is still accepted for older callers.
   """
 
   @doc "Marks a view as focusable under `id`."
@@ -69,6 +69,7 @@ defmodule Terra.Focus do
   """
   @spec event(Terra.event(), [term], term) :: {:focus, term} | :ignore
   def event(:tab, ids, current), do: {:focus, next(ids, current)}
+  def event({:shift, :tab}, ids, current), do: {:focus, previous(ids, current)}
   def event({:ctrl, :tab}, ids, current), do: {:focus, previous(ids, current)}
   def event(_event, _ids, _current), do: :ignore
 end

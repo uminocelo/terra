@@ -219,6 +219,12 @@ defmodule Terra.WidgetTest do
       assert Widget.viewport_event(:page_down, 0, meta) == {:scroll, 2, false}
       assert Widget.viewport_event(:page_down, 2, meta) == {:scroll, 3, true}
       assert Widget.viewport_event(:left, 1, meta) == :ignore
+
+      assert Widget.viewport_event({:mouse, :wheel, :up, 0, 0}, 3, meta) ==
+               {:scroll, 2, false}
+
+      assert Widget.viewport_event({:mouse, :wheel, :down, 1, 2}, 2, meta) ==
+               {:scroll, 3, true}
     end
 
     test "manual scroll disables stick until follow returns to bottom" do

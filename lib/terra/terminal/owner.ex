@@ -2,8 +2,8 @@ defmodule Terra.Terminal.Owner do
   @moduledoc """
   Process that owns the terminal for the lifetime of an application.
 
-  It enters raw mode, the alternate screen, and bracketed paste on `enter/1`,
-  and it restores on every path it can observe:
+  It enters raw mode, the alternate screen, bracketed paste, and SGR mouse
+  tracking on `enter/1`, and it restores on every path it can observe:
 
   - an explicit `exit/0`
   - the death of the process that started it (monitored)
@@ -188,7 +188,12 @@ defmodule Terra.Terminal.Owner do
         state
       end
 
-    backend.write(ANSI.alt_screen(true) <> ANSI.cursor(:hide) <> ANSI.bracketed_paste(true))
+    backend.write(
+      ANSI.alt_screen(true) <>
+        ANSI.cursor(:hide) <>
+        ANSI.bracketed_paste(true) <>
+        ANSI.mouse_tracking(true)
+    )
 
     %{state | entered?: true, size: query_size(backend)}
   end
@@ -201,11 +206,14 @@ defmodule Terra.Terminal.Owner do
     # Restore is best effort: it runs from terminate/2 and during shutdown, so a
     # backend that is already gone must not turn cleanup into a crash.
     safe(fn ->
+      # Tear down mouse/paste before leaving the alt screen so a truncated
+      # restore cannot leave tracking enabled on the primary screen.
       backend.write(
         ANSI.reset() <>
+          ANSI.mouse_tracking(false) <>
+          ANSI.bracketed_paste(false) <>
           ANSI.cursor(:show) <>
-          ANSI.alt_screen(false) <>
-          ANSI.bracketed_paste(false)
+          ANSI.alt_screen(false)
       )
     end)
 
