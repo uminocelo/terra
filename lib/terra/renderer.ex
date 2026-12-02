@@ -31,6 +31,10 @@ defmodule Terra.Renderer do
   as `fg: :accent` and the `:border` color used by `Terra.View`'s borders. The
   default theme resolves every token to nothing, so rendering is unchanged.
 
+  `:capabilities` (a `Terra.Terminal.Capabilities` struct) drives adaptive
+  light/dark picks and color downsampling. Defaults to truecolor + dark so
+  headless snapshots keep RGB and named colours intact.
+
   ## Painting
 
   `paint/2` is the only function that touches the terminal, and it goes through
@@ -39,7 +43,7 @@ defmodule Terra.Renderer do
   """
 
   alias Terra.Renderer.{Grid, Style}
-  alias Terra.Terminal.ANSI
+  alias Terra.Terminal.{ANSI, Capabilities}
   alias Terra.{Theme, View}
 
   @doc """
@@ -49,10 +53,11 @@ defmodule Terra.Renderer do
   def render(view, opts \\ []) do
     {width, height} = size(opts)
     theme = Theme.normalize(Keyword.get(opts, :theme))
+    caps = Keyword.get(opts, :capabilities) || Capabilities.full()
     placements = View.place(view, {0, 0}, {width, height})
 
     Enum.reduce(placements, Grid.new(width, height), fn {row, col, grapheme, style}, grid ->
-      Grid.put(grid, row, col, grapheme, Theme.resolve_style(style, theme))
+      Grid.put(grid, row, col, grapheme, Theme.resolve_style(style, theme, caps))
     end)
   end
 

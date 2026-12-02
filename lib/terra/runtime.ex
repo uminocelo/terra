@@ -32,6 +32,7 @@ defmodule Terra.Runtime do
   | `:input_backend` | `Terra.Input.TTY` | input backend, injectable for tests |
   | `:width`, `:height` | terminal size, else 80x24 | render size |
   | `:theme` | `Terra.Theme.default/0` | colors views read at render time |
+  | `:capabilities` | detect when live; truecolor when headless | color depth + light/dark for themes |
   | `:events` | `[]` | events to apply right after `init/1` |
   | `:coalesce_ms` | `nil` (off) | when a positive integer, coalesce rapid
     renders into at most one paint per window; last state is always painted.
@@ -56,6 +57,7 @@ defmodule Terra.Runtime do
 
   alias Terra.{Input, Renderer, Terminal}
   alias Terra.Runtime.SignalHandler
+  alias Terra.Terminal.Capabilities
 
   @required_callbacks [init: 1, update: 2, view: 1]
   @call_timeout 5_000
@@ -80,6 +82,7 @@ defmodule Terra.Runtime do
             paint_count: 0,
             resize?: false,
             theme: nil,
+            capabilities: nil,
             prev_grid: nil,
             last_frame: ""
 
@@ -207,12 +210,15 @@ defmodule Terra.Runtime do
         _other -> nil
       end
 
+    terminal? = Keyword.get(opts, :terminal, true)
+
     state = %__MODULE__{
       module: module,
       owner: Keyword.get(opts, :owner, self()),
-      terminal?: Keyword.get(opts, :terminal, true),
+      terminal?: terminal?,
       terminal_backend: Keyword.get(opts, :terminal_backend, Terminal.TTY),
       theme: Keyword.get(opts, :theme),
+      capabilities: capabilities_opt(opts, terminal?),
       width: Keyword.get(opts, :width, 80),
       height: Keyword.get(opts, :height, 24),
       coalesce_ms: coalesce_ms
@@ -714,8 +720,23 @@ defmodule Terra.Runtime do
     end
   end
 
+  defp capabilities_opt(opts, terminal?) do
+    case Keyword.get(opts, :capabilities) do
+      %Capabilities{} = caps ->
+        caps
+
+      _other ->
+        if terminal?, do: Capabilities.detect(), else: Capabilities.full()
+    end
+  end
+
   defp grid(state, view) do
-    Renderer.render(view, width: state.width, height: state.height, theme: state.theme)
+    Renderer.render(view,
+      width: state.width,
+      height: state.height,
+      theme: state.theme,
+      capabilities: state.capabilities
+    )
   end
 
   defp schedule(state, commands) do
