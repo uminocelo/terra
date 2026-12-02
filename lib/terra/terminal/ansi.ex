@@ -36,4 +36,14 @@ defmodule Terra.Terminal.ANSI do
   @spec bracketed_paste(boolean) :: binary
   def bracketed_paste(true), do: "\e[?2004h"
   def bracketed_paste(false), do: "\e[?2004l"
+
+  @doc """
+  Enables (`true`) or disables (`false`) SGR mouse tracking.
+
+  Enable sends basic reporting then SGR (`1000h` + `1006h`); disable reverses
+  that order (`1006l` + `1000l`).
+  """
+  @spec mouse_tracking(boolean) :: binary
+  def mouse_tracking(true), do: "\e[?1000h\e[?1006h"
+  def mouse_tracking(false), do: "\e[?1006l\e[?1000l"
 end
