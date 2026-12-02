@@ -33,3 +33,7 @@ terra-*.tar
 __pycache__/
 *.pyc
 
+
+# Local Atlana development plan (keep untracked).
+.plan/
+NEW_FEATURES.md
