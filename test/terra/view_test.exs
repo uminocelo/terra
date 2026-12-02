@@ -230,4 +230,181 @@ defmodule Terra.ViewTest do
       assert View.measure(View.box(View.text("x"), border: false, title: "Hi")) == {1, 1}
     end
   end
+
+  describe "flex grow" do
+    test "hstack fixed sidebar width + grow sibling fills remaining columns" do
+      view =
+        View.hstack([
+          View.box(View.text("S"), width: 5, height: 3),
+          View.box(View.text("C"), grow: 1)
+        ])
+
+      placements = View.place(view, {0, 0}, {12, 3})
+
+      assert {0, 0, "┌", [fg: :border]} in placements
+      assert {0, 4, "┐", [fg: :border]} in placements
+      assert {0, 5, "┌", [fg: :border]} in placements
+      assert {0, 11, "┐", [fg: :border]} in placements
+      assert {1, 1, "S", []} in placements
+      assert {1, 6, "C", []} in placements
+    end
+
+    test "vstack fixed bottom + grow middle fills remaining rows" do
+      view =
+        View.vstack([
+          View.text("tabs"),
+          View.box(View.text("chat"), grow: 1),
+          View.box(View.text("prompt"), height: 3)
+        ])
+
+      placements = View.place(view, {0, 0}, {10, 10})
+
+      # tabs=1, prompt=3, chat natural=3 → leftover 3 → chat assigned 6 rows (1..6)
+      assert {0, 0, "t", []} in placements
+      assert {1, 0, "┌", [fg: :border]} in placements
+      assert {6, 0, "└", [fg: :border]} in placements
+      assert {7, 0, "┌", [fg: :border]} in placements
+      assert {9, 0, "└", [fg: :border]} in placements
+      assert {2, 1, "c", []} in placements
+      assert {8, 1, "p", []} in placements
+    end
+
+    test "multiple grow weights split leftover proportionally" do
+      view =
+        View.hstack([
+          View.box(View.text("a"), grow: 1, height: 3),
+          View.box(View.text("b"), grow: 3, height: 3)
+        ])
+
+      placements = View.place(view, {0, 0}, {12, 3})
+
+      # natural each is 3 wide; leftover 6 → +1.5 and +4.5 → +1/+5 after int, remainder to first
+      # total_grow=4, leftover=6 → shares floor 6*1/4=1 and 6*3/4=4, remainder 1 → first gets +1 → 2 and 4
+      # assigned: 3+2=5 and 3+4=7
+      assert {0, 0, "┌", [fg: :border]} in placements
+      assert {0, 4, "┐", [fg: :border]} in placements
+      assert {0, 5, "┌", [fg: :border]} in placements
+      assert {0, 11, "┐", [fg: :border]} in placements
+    end
+
+    test ":flex aliases :grow" do
+      with_grow =
+        View.place(
+          View.hstack([View.text("a", width: 2), View.box(View.text("x"), grow: 1, height: 3)]),
+          {0, 0},
+          {10, 3}
+        )
+
+      with_flex =
+        View.place(
+          View.hstack([View.text("a", width: 2), View.box(View.text("x"), flex: 1, height: 3)]),
+          {0, 0},
+          {10, 3}
+        )
+
+      assert with_grow == with_flex
+      assert {0, 9, "┐", [fg: :border]} in with_flex
+    end
+
+    test "min widths that exceed available are assigned in order" do
+      view =
+        View.hstack([
+          View.text("aaaaa", min_width: 5),
+          View.text("bbbbb", min_width: 5, grow: 1)
+        ])
+
+      placements = View.place(view, {0, 0}, {6, 1})
+
+      # mins 5+5 > 6 → first gets 5, second gets the remaining 1
+      assert Enum.count(placements, fn {_r, _c, g, _s} -> g == "a" end) == 5
+      assert Enum.count(placements, fn {_r, _c, g, _s} -> g == "b" end) == 1
+      assert Enum.map(placements, &elem(&1, 1)) |> Enum.sort() == [0, 1, 2, 3, 4, 5]
+    end
+
+    test "max_width clamps a grow assignment" do
+      view =
+        View.hstack([
+          View.box(View.text("a"), grow: 1, max_width: 4, height: 3),
+          View.text("z")
+        ])
+
+      placements = View.place(view, {0, 0}, {20, 3})
+
+      assert {0, 0, "┌", [fg: :border]} in placements
+      assert {0, 3, "┐", [fg: :border]} in placements
+      assert {0, 4, "z", []} in placements
+    end
+  end
+
+  describe "text wrap" do
+    test "default clip still clips" do
+      assert View.place(View.text("abcdef"), {0, 0}, {3, 1}) == [
+               {0, 0, "a", []},
+               {0, 1, "b", []},
+               {0, 2, "c", []}
+             ]
+    end
+
+    test "word wrap breaks on spaces where possible" do
+      placements = View.place(View.text("hello world", wrap: :word), {0, 0}, {8, 2})
+
+      assert placements == [
+               {0, 0, "h", []},
+               {0, 1, "e", []},
+               {0, 2, "l", []},
+               {0, 3, "l", []},
+               {0, 4, "o", []},
+               {1, 0, "w", []},
+               {1, 1, "o", []},
+               {1, 2, "r", []},
+               {1, 3, "l", []},
+               {1, 4, "d", []}
+             ]
+    end
+
+    test "hard wrap splits at width" do
+      placements = View.place(View.text("abcdefgh", wrap: :hard), {0, 0}, {3, 3})
+
+      assert placements == [
+               {0, 0, "a", []},
+               {0, 1, "b", []},
+               {0, 2, "c", []},
+               {1, 0, "d", []},
+               {1, 1, "e", []},
+               {1, 2, "f", []},
+               {2, 0, "g", []},
+               {2, 1, "h", []}
+             ]
+    end
+
+    test "ellipsis truncates with a visible marker" do
+      placements = View.place(View.text("abcdef", wrap: :ellipsis), {0, 0}, {4, 1})
+
+      assert placements == [
+               {0, 0, "a", []},
+               {0, 1, "b", []},
+               {0, 2, "c", []},
+               {0, 3, "…", []}
+             ]
+    end
+
+    test "measure uses wrapped height when width is fixed" do
+      assert View.measure(View.text("hello world", wrap: :word, width: 5)) == {5, 2}
+      assert View.measure(View.text("abcdefgh", wrap: :hard, width: 3)) == {3, 3}
+    end
+
+    test "grow text with wrap uses the assigned width" do
+      view =
+        View.hstack([
+          View.text("side", width: 4),
+          View.text("hello world", wrap: :word, grow: 1)
+        ])
+
+      placements = View.place(view, {0, 0}, {10, 2})
+
+      assert {0, 0, "s", []} in placements
+      assert {0, 4, "h", []} in placements
+      assert {1, 4, "w", []} in placements
+    end
+  end
 end

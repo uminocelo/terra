@@ -9,21 +9,28 @@ defmodule Terra.View do
       {row, col, grapheme, style}
 
   Rows and columns are 0-based, so a renderer only has to offset them by one for
-  ANSI. Placement clips to the available area: content that does not fit is
-  dropped, never wrapped or crashed on.
+  ANSI. Placement clips to the available area by default (`wrap: :clip`). Text can
+  opt into wrapping or ellipsis truncation; anything that still does not fit is
+  dropped, never crashed on.
 
   ## Primitives
 
       text("hi", fg: :green)
+      text(long, wrap: :word)
       vstack([a, b], gap: 1)
       hstack([left, right], align: :center)
       box(content, padding: 1, align: :center)
+      box(chat, grow: 1, min_width: 20)
 
   Options:
 
   | Option | Primitives | Meaning |
   | --- | --- | --- |
   | `:width`, `:height` | all | fixed size, overriding the natural one |
+  | `:grow`, `:flex` | stack children | weight for leftover main-axis space (default 0); `:flex` aliases `:grow` |
+  | `:min_width`, `:max_width` | stack children | clamp assigned width |
+  | `:min_height`, `:max_height` | stack children | clamp assigned height |
+  | `:wrap` | `text` | `:clip` (default), `:word`, `:hard`, or `:ellipsis` |
   | `:gap` | stacks | blank cells between children (default 0) |
   | `:align` | `vstack`, `box` | horizontal: `:left`, `:center`, `:right` |
   | `:align` | `hstack` | vertical: `:top`, `:center`, `:bottom` |
@@ -39,6 +46,11 @@ defmodule Terra.View do
 
   A box is placed in the area it is given, so an unsized root `box` fills the
   whole screen. Give it `:width`/`:height` when you want it compact.
+
+  Stack children with `:grow` (or `:flex`) share leftover main-axis space after
+  natural/fixed sizes and gaps. `hstack` distributes columns; `vstack` distributes
+  rows. Weights are proportional. Min/max clamp the assigned size; when mins exceed
+  the available space, mins are assigned in order and later children may get 0.
   """
 
   alias Terra.Width
@@ -50,6 +62,26 @@ defmodule Terra.View do
     thick: {"\u250F", "\u2513", "\u2517", "\u251B", "\u2501", "\u2503"},
     ascii: {"+", "+", "+", "+", "-", "|"}
   }
+
+  @layout_keys [
+    :width,
+    :height,
+    :grow,
+    :flex,
+    :min_width,
+    :max_width,
+    :min_height,
+    :max_height,
+    :wrap,
+    :gap,
+    :align,
+    :valign,
+    :padding,
+    :border,
+    :title
+  ]
+
+  @ellipsis "…"
 
   @type style :: keyword
   @type t ::
@@ -101,13 +133,14 @@ defmodule Terra.View do
   @doc """
   Natural size in `{columns, rows}`.
 
-  Fixed `:width`/`:height` options override the natural size.
+  Fixed `:width`/`:height` options override the natural size. Text with
+  `:wrap` of `:word` or `:hard` and a fixed `:width` reports the wrapped height.
   """
   @spec measure(t) :: {non_neg_integer, non_neg_integer}
-  def measure({:text, string, _style}) do
-    lines = lines(string)
+  def measure({:text, string, opts}) do
+    lines = text_display_lines(string, opts, opts[:width])
     widths = Enum.map(lines, &Width.string/1)
-    {Enum.max(widths, fn -> 0 end), length(lines)}
+    override({Enum.max(widths, fn -> 0 end), length(lines)}, opts)
   end
 
   def measure({:vstack, children, opts}) do
@@ -136,8 +169,9 @@ defmodule Terra.View do
   @doc """
   Places a view inside the area starting at `{row, col}`, `{width, height}` in size.
 
-  Returns a list of `{row, col, grapheme, style}`. Anything outside the area or the
-  view's own fixed size is clipped.
+  Returns a list of `{row, col, grapheme, style}`. Stack children with `:grow` share
+  leftover main-axis space. Text respects `:wrap`. Anything outside the area is
+  clipped.
   """
   @spec place(t, {non_neg_integer, non_neg_integer}, {non_neg_integer, non_neg_integer}) ::
           [placement]
@@ -148,11 +182,20 @@ defmodule Terra.View do
   defp do_place({:focus, _id, child}, row, col, width, height),
     do: do_place(child, row, col, width, height)
 
-  defp do_place({:text, string, style}, row, col, width, height) do
-    lines(string)
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {line, index} -> place_line(line, style, row + index, col, width) end)
-    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
+  defp do_place({:text, string, opts}, row, col, width, height) do
+    style = paint_style(opts)
+    wrap = Keyword.get(opts, :wrap, :clip)
+
+    case wrap do
+      :ellipsis ->
+        place_ellipsis(string, style, row, col, width, height)
+
+      mode when mode in [:word, :hard] ->
+        place_wrapped(string, style, row, col, width, height, mode)
+
+      _clip ->
+        place_clipped(string, style, row, col, width, height)
+    end
   end
 
   defp do_place({:vstack, children, opts}, row, col, width, height),
@@ -178,34 +221,308 @@ defmodule Terra.View do
       do_place(child, content_row, content_col, inner_width, inner_height)
   end
 
+  defp place_clipped(string, style, row, col, width, height) do
+    lines(string)
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {line, index} -> place_line(line, style, row + index, col, width) end)
+    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
+  end
+
+  defp place_wrapped(string, style, row, col, width, height, mode) do
+    string
+    |> text_display_lines([wrap: mode], width)
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {line, index} -> place_line(line, style, row + index, col, width) end)
+    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
+  end
+
+  defp place_ellipsis(string, style, row, col, width, height) do
+    marker_width = Width.string(@ellipsis)
+
+    lines(string)
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {line, index} ->
+      truncated = ellipsis_line(line, width, marker_width)
+      place_line(truncated, style, row + index, col, width)
+    end)
+    |> Enum.filter(fn {placed_row, _col, _g, _s} -> placed_row < row + height end)
+  end
+
   defp place_vstack(children, opts, row, col, width, height) do
-    gap = gap(opts)
-    align = opts[:align] || :left
+    case children do
+      [] ->
+        []
 
-    {placements, _y} =
-      Enum.reduce(children, {[], row}, fn child, {acc, y} ->
-        {cw, ch} = measure(child)
-        x = align_x(align, col, width, cw)
-        remaining = max(height - (y - row), 0)
-        {acc ++ do_place(child, y, x, width, remaining), y + ch + gap}
-      end)
+      _ ->
+        gap = gap(opts)
+        align = opts[:align] || :left
+        budget = max(height - gap * (length(children) - 1), 0)
+        heights = flex_sizes(children, :vertical, budget)
 
-    placements
+        {placements, _y} =
+          Enum.zip(children, heights)
+          |> Enum.reduce({[], row}, fn {child, assigned_h}, {acc, y} ->
+            {mw, _mh} = measure(child)
+            x = align_x(align, col, width, mw)
+            placed = do_place(child, y, x, width, assigned_h)
+            {acc ++ placed, y + assigned_h + gap}
+          end)
+
+        placements
+    end
   end
 
   defp place_hstack(children, opts, row, col, width, height) do
-    gap = gap(opts)
-    align = opts[:align] || :top
+    case children do
+      [] ->
+        []
 
-    {placements, _x} =
-      Enum.reduce(children, {[], col}, fn child, {acc, x} ->
-        {cw, ch} = measure(child)
-        y = align_y(align, row, height, ch)
-        remaining = max(width - (x - col), 0)
-        {acc ++ do_place(child, y, x, remaining, height), x + cw + gap}
+      _ ->
+        gap = gap(opts)
+        align = opts[:align] || :top
+        budget = max(width - gap * (length(children) - 1), 0)
+        widths = flex_sizes(children, :horizontal, budget)
+
+        {placements, _x} =
+          Enum.zip(children, widths)
+          |> Enum.reduce({[], col}, fn {child, assigned_w}, {acc, x} ->
+            {_mw, mh} = measure(child)
+            y = align_y(align, row, height, mh)
+            placed = do_place(child, y, x, assigned_w, height)
+            {acc ++ placed, x + assigned_w + gap}
+          end)
+
+        placements
+    end
+  end
+
+  defp flex_sizes(children, direction, budget) do
+    bases =
+      Enum.map(children, fn child ->
+        measure(child) |> main_axis(direction)
       end)
 
-    placements
+    grows = Enum.map(children, &grow_of/1)
+
+    mins =
+      Enum.map(children, fn child ->
+        min_main(view_opts(child), direction)
+      end)
+
+    maxs =
+      Enum.map(children, fn child ->
+        max_main(view_opts(child), direction)
+      end)
+
+    distribute(bases, grows, mins, maxs, budget)
+  end
+
+  defp distribute(bases, grows, mins, maxs, budget) do
+    floors =
+      Enum.zip(bases, mins)
+      |> Enum.map(fn {base, min} -> max(base, min) end)
+
+    sum_floors = Enum.sum(floors)
+
+    if sum_floors > budget do
+      # Mins (or natural sizes) do not fit: assign in order; later children may get 0.
+      assign_in_order(floors, budget)
+    else
+      leftover = budget - sum_floors
+
+      floors
+      |> add_grow(grows, leftover)
+      |> Enum.zip(maxs)
+      |> Enum.map(fn {value, max} -> min(value, max) end)
+    end
+  end
+
+  defp add_grow(bases, _grows, leftover) when leftover <= 0, do: bases
+
+  defp add_grow(bases, grows, leftover) do
+    total_grow = Enum.sum(grows)
+
+    if total_grow <= 0 do
+      bases
+    else
+      shares =
+        Enum.map(grows, fn
+          g when g > 0 -> trunc(leftover * g / total_grow)
+          _ -> 0
+        end)
+
+      remainder = leftover - Enum.sum(shares)
+
+      {shares, _} =
+        Enum.map_reduce(Enum.zip(shares, grows), remainder, fn {share, grow}, rem ->
+          if grow > 0 and rem > 0 do
+            {share + 1, rem - 1}
+          else
+            {share, rem}
+          end
+        end)
+
+      Enum.zip(bases, shares)
+      |> Enum.map(fn {base, share} -> base + share end)
+    end
+  end
+
+  defp assign_in_order(desireds, budget) do
+    {assigns, _} =
+      Enum.map_reduce(desireds, budget, fn want, rem ->
+        take = min(max(want, 0), rem)
+        {take, rem - take}
+      end)
+
+    assigns
+  end
+
+  defp grow_of(view) do
+    opts = view_opts(view)
+
+    case Keyword.get(opts, :grow, Keyword.get(opts, :flex, 0)) do
+      grow when is_number(grow) and grow > 0 -> grow
+      _ -> 0
+    end
+  end
+
+  defp min_main(opts, :horizontal), do: non_neg(opts[:min_width], 0)
+  defp min_main(opts, :vertical), do: non_neg(opts[:min_height], 0)
+
+  defp max_main(opts, :horizontal), do: max_or_inf(opts[:max_width])
+  defp max_main(opts, :vertical), do: max_or_inf(opts[:max_height])
+
+  defp non_neg(value, _default) when is_integer(value) and value >= 0, do: value
+  defp non_neg(_value, default), do: default
+
+  defp max_or_inf(value) when is_integer(value) and value >= 0, do: value
+  defp max_or_inf(_value), do: 1_000_000_000
+
+  defp view_opts({:text, _string, opts}), do: opts
+  defp view_opts({:vstack, _children, opts}), do: opts
+  defp view_opts({:hstack, _children, opts}), do: opts
+  defp view_opts({:box, _child, opts}), do: opts
+  defp view_opts({:focus, _id, child}), do: view_opts(child)
+
+  defp paint_style(opts), do: Keyword.drop(opts, @layout_keys)
+
+  defp text_display_lines(string, opts, width) do
+    wrap = Keyword.get(opts, :wrap, :clip)
+
+    case {wrap, width} do
+      {mode, w} when mode in [:word, :hard] and is_integer(w) ->
+        string
+        |> lines()
+        |> Enum.flat_map(&wrap_line(&1, max(w, 0), mode))
+
+      _ ->
+        lines(string)
+    end
+  end
+
+  defp wrap_line(_line, max_w, _mode) when max_w <= 0, do: []
+  defp wrap_line("", _max_w, _mode), do: [""]
+
+  defp wrap_line(line, max_w, :hard), do: hard_wrap(line, max_w)
+
+  defp wrap_line(line, max_w, :word) do
+    line
+    |> String.split(" ")
+    |> word_wrap(max_w, [], "")
+  end
+
+  defp word_wrap([], _max_w, lines, ""), do: Enum.reverse(lines)
+  defp word_wrap([], _max_w, lines, current), do: Enum.reverse([current | lines])
+
+  defp word_wrap([word | rest], max_w, lines, "") do
+    if Width.string(word) <= max_w do
+      word_wrap(rest, max_w, lines, word)
+    else
+      {chunk, remain} = take_width(word, max_w)
+
+      if remain == "" do
+        word_wrap(rest, max_w, lines, chunk)
+      else
+        word_wrap([remain | rest], max_w, [chunk | lines], "")
+      end
+    end
+  end
+
+  defp word_wrap([word | rest], max_w, lines, current) do
+    candidate = current <> " " <> word
+
+    cond do
+      Width.string(candidate) <= max_w ->
+        word_wrap(rest, max_w, lines, candidate)
+
+      Width.string(word) <= max_w ->
+        word_wrap(rest, max_w, [current | lines], word)
+
+      true ->
+        {chunk, remain} = take_width(word, max_w)
+
+        if remain == "" do
+          word_wrap(rest, max_w, [current | lines], chunk)
+        else
+          word_wrap([remain | rest], max_w, [chunk, current | lines], "")
+        end
+    end
+  end
+
+  defp hard_wrap("", _max_w), do: [""]
+  defp hard_wrap(line, max_w), do: do_hard_wrap(line, max_w, [])
+
+  defp do_hard_wrap("", _max_w, []), do: [""]
+  defp do_hard_wrap("", _max_w, acc), do: Enum.reverse(acc)
+
+  defp do_hard_wrap(string, max_w, acc) do
+    {chunk, rest} = take_width(string, max_w)
+
+    if rest == "" do
+      Enum.reverse([chunk | acc])
+    else
+      do_hard_wrap(rest, max_w, [chunk | acc])
+    end
+  end
+
+  defp take_width(string, max_w) when max_w <= 0, do: {"", string}
+
+  defp take_width(string, max_w) do
+    take_graphemes(String.graphemes(string), max_w, [], 0)
+  end
+
+  defp take_graphemes([], _max_w, acc, _used), do: {Enum.join(Enum.reverse(acc)), ""}
+
+  defp take_graphemes([grapheme | rest], max_w, acc, used) do
+    width = Width.grapheme(grapheme)
+
+    cond do
+      used + width <= max_w ->
+        take_graphemes(rest, max_w, [grapheme | acc], used + width)
+
+      acc == [] ->
+        {grapheme, Enum.join(rest)}
+
+      true ->
+        {Enum.join(Enum.reverse(acc)), Enum.join([grapheme | rest])}
+    end
+  end
+
+  defp ellipsis_line(_line, width, _marker_width) when width <= 0, do: ""
+
+  defp ellipsis_line(line, width, marker_width) do
+    if Width.string(line) <= width do
+      line
+    else
+      keep = max(width - marker_width, 0)
+
+      if keep == 0 do
+        if marker_width <= width, do: @ellipsis, else: ""
+      else
+        {chunk, _} = take_width(line, keep)
+        chunk <> @ellipsis
+      end
+    end
   end
 
   defp place_line(line, style, row, col, width) do
