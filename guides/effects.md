@@ -26,10 +26,18 @@ def update({:loaded, {:error, reason}}, state), do: %{state | error: inspect(rea
 | `{:tick, ms, msg}` | `msg` after `ms` milliseconds |
 | `{:read_file, path, msg}` | `{msg, {:ok, contents} \| {:error, reason}}` |
 | `{:port, cmd, msg}` | `{msg, {:ok, {lines, status}}}` when the command finishes, `{msg, {:error, reason}}` when the port cannot start, closes, or crashes |
+| `{:stream, cmd, msg}` | `{msg, {:chunk, data, id}}` as output arrives, then `{msg, {:exit, status, id}}`; start failure is `{msg, {:error, reason}}` with no id |
+| `{:stream, cmd, msg, opts}` | Same, with `line: true` to get `{msg, {:line, data, id}}` instead of chunks (partial final line flushed on exit) |
+| `{:port_write, id, iodata, msg}` | `{msg, :ok}` or `{msg, {:error, :unknown_id \| reason}}` |
+| `{:port_kill, id, msg}` | `{msg, {:exit, :killed, id}}` or `{msg, {:error, :unknown_id}}` |
 
-A non-zero exit status from a port command is data, not an error: the command
-ran and produced output, and your app decides what that output means. A failing
-`mix test` run is still parseable.
+A non-zero exit status from a port or stream command is data, not an error: the
+command ran and produced output, and your app decides what that output means. A
+failing `mix test` run is still parseable. Empty stream chunks are skipped.
+
+`{:port, …}` is unchanged: one-shot, result only at exit. Use `{:stream, …}` when
+you need tokens or lines while the process is still running; keep the opaque
+`id` from chunk/line/exit deliveries to write stdin or cancel.
 
 Return a list of commands to schedule several at once, and return commands from
 `init/1` to start work immediately:
@@ -37,6 +45,22 @@ Return a list of commands to schedule several at once, and return commands from
 ```elixir
 def init(_opts) do
   {%{status: :running}, [{:port, "mix test --no-color", :ran}, {:tick, 150, :tick}]}
+end
+```
+
+```elixir
+def update(:ask, state) do
+  {state, [{:stream, "claude -p --output-format stream-json", :token}]}
+end
+
+def update({:token, {:chunk, data, id}}, state) do
+  %{state | buf: state.buf <> data, stream_id: id}
+end
+
+def update({:token, {:exit, _status, _id}}, state), do: %{state | stream_id: nil}
+
+def update(:cancel, %{stream_id: id} = state) when is_reference(id) do
+  {state, [{:port_kill, id, :token}]}
 end
 ```
 
