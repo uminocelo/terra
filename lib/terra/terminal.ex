@@ -4,9 +4,10 @@ defmodule Terra.Terminal do
 
   ## The restore contract
 
-  `enter/1` puts the terminal in raw mode, switches to the alternate screen, and
-  hides the cursor. From that point on, the terminal child process
-  (`Terra.Terminal.Owner`) watches for every way out it can observe:
+  `enter/1` puts the terminal in raw mode, switches to the alternate screen,
+  hides the cursor, and enables bracketed paste. From that point on, the
+  terminal child process (`Terra.Terminal.Owner`) watches for every way out it
+  can observe:
 
   - `exit/0` (also available as `restore/0`)
   - `:quit` or `:interrupt` handled by the runtime
@@ -15,9 +16,9 @@ defmodule Terra.Terminal do
   - a linked process death or the owner terminating (both restore)
 
   Restoring means: reset attributes, show the cursor, leave the alternate
-  screen, re-enable the tty `ISIG` flag, restore the previous device encoding,
-  and return to cooked input mode. It is idempotent, so an extra `exit/0` after
-  a crash is harmless.
+  screen, disable bracketed paste, re-enable the tty `ISIG` flag, restore the
+  previous device encoding, and return to cooked input mode. It is idempotent,
+  so an extra `exit/0` after a crash is harmless.
 
   What cannot be observed: `:kill`, a VM crash, or `SIGINT` delivered from
   outside the terminal. Ctrl+C is handled as a byte (`{:interrupt}`) instead,
@@ -52,7 +53,7 @@ defmodule Terra.Terminal do
   def start(opts \\ []), do: Owner.start(opts)
 
   @doc """
-  Takes the terminal: raw mode, alternate screen, hidden cursor.
+  Takes the terminal: raw mode, alternate screen, hidden cursor, bracketed paste.
 
   Returns `{:ok, info}` where `info.raw?` reports whether raw input mode was
   actually available, and `info.size` the terminal size in `{columns, rows}`.
@@ -141,6 +142,10 @@ defmodule Terra.Terminal do
   @doc "Moves the cursor to `row`/`col`, both 1-based."
   @spec move(pos_integer, pos_integer) :: :ok | {:error, term}
   def move(row, col), do: write(ANSI.move(row, col))
+
+  @doc "Enables (`true`) or disables (`false`) bracketed paste mode."
+  @spec bracketed_paste(boolean) :: :ok | {:error, term}
+  def bracketed_paste(flag) when is_boolean(flag), do: write(ANSI.bracketed_paste(flag))
 
   defp fallback_size do
     TTY.size() |> elem(1)

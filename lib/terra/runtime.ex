@@ -331,6 +331,7 @@ defmodule Terra.Runtime do
       {:error, error, state} -> {:stop, error, state}
     end
   end
+
   defp resize_and_reply(state, width, height) do
     case push_resize(state, width, height) do
       {:ok, state} -> {:reply, :ok, state}

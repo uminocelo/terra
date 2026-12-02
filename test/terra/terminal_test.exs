@@ -127,7 +127,7 @@ defmodule Terra.TerminalTest do
   end
 
   describe "enter/1" do
-    test "takes the terminal: raw mode, latin1 input, ISIG off, alt screen, hidden cursor" do
+    test "takes the terminal: raw mode, latin1 input, ISIG off, alt screen, hidden cursor, paste on" do
       assert {:ok, info} = enter()
 
       assert info.entered?
@@ -143,6 +143,7 @@ defmodule Terra.TerminalTest do
 
       assert CaptureBackend.output() =~ ANSI.alt_screen(true)
       assert CaptureBackend.output() =~ ANSI.cursor(:hide)
+      assert CaptureBackend.output() =~ ANSI.bracketed_paste(true)
     end
 
     test "can be called twice without hanging" do
@@ -176,6 +177,7 @@ defmodule Terra.TerminalTest do
       assert output =~ ANSI.reset()
       assert output =~ ANSI.cursor(:show)
       assert output =~ ANSI.alt_screen(false)
+      assert output =~ ANSI.bracketed_paste(false)
       assert state.encoding == :unicode
       assert state.isig == :on
       assert state.raw? == false
@@ -231,6 +233,17 @@ defmodule Terra.TerminalTest do
       assert ANSI.clear() == "\e[2J"
       assert ANSI.home() == "\e[H"
       assert ANSI.move(12, 7) == "\e[12;7H"
+      assert ANSI.bracketed_paste(true) == "\e[?2004h"
+      assert ANSI.bracketed_paste(false) == "\e[?2004l"
+    end
+
+    test "bracketed_paste/1 writes the enable and disable sequences" do
+      assert :ok = Terra.Terminal.bracketed_paste(true)
+      assert :ok = Terra.Terminal.bracketed_paste(false)
+
+      output = CaptureBackend.output()
+      assert output =~ "\e[?2004h"
+      assert output =~ "\e[?2004l"
     end
   end
 

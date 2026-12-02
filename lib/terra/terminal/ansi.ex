@@ -31,4 +31,9 @@ defmodule Terra.Terminal.ANSI do
   @doc "Moves the cursor to `row`/`col`, both 1-based."
   @spec move(pos_integer, pos_integer) :: binary
   def move(row, col), do: "\e[#{row};#{col}H"
+
+  @doc "Enables (`true`) or disables (`false`) bracketed paste mode."
+  @spec bracketed_paste(boolean) :: binary
+  def bracketed_paste(true), do: "\e[?2004h"
+  def bracketed_paste(false), do: "\e[?2004l"
 end

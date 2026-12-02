@@ -4,21 +4,33 @@ defmodule Terra.Input.Parser do
 
   Pure and stateless: `parse/2` consumes as much of the buffer as it can and
   returns the leftover bytes so a caller can prepend them to the next read. That
-  leftover is the whole point: an arrow sequence or a multi-byte grapheme split
-  across two reads must not emit a false event, so a partial trailing sequence is
-  kept, not guessed at.
+  leftover is the whole point: an arrow sequence, a multi-byte grapheme, or an
+  open bracketed-paste block split across two reads must not emit a false event,
+  so a partial trailing sequence is kept, not guessed at.
 
   ## Events
 
-      :up | :down | :left | :right | :enter | :tab | :backspace | :esc | :interrupt
-      | {:char, grapheme} | {:ctrl, atom}
+      :up | :down | :left | :right | :home | :end | :page_up | :page_down
+      | :delete | :enter | :tab | :backspace | :esc | :interrupt
+      | {:char, grapheme} | {:ctrl, atom} | {:paste, text}
+      | {:shift, :enter} | {:alt, :enter}
 
-  The union has no shift modifier, so Shift-Tab is reported as `{:ctrl, :tab}`.
+  The union has no general shift modifier, so Shift-Tab is reported as
+  `{:ctrl, :tab}`. Shift+Enter and Alt+Enter are explicit tuples for
+  newline-vs-submit. Bracketed paste (`ESC [ 200 ~` … `ESC [ 201 ~`) emits one
+  `{:paste, text}` for the whole body; incomplete paste is held until the end
+  marker, and `flush: true` drops it instead of emitting the body as chars.
 
-  Bytes that never form a documented event (an unknown CSI, an Alt-modified key,
-  a byte that cannot start a UTF-8 grapheme) are dropped. A lone `ESC` is
-  ambiguous: it might be the start of an arrow sequence, so the caller should hold
-  it and re-parse with `flush: true` after a short timeout to get `:esc`.
+  Documented CSI keys: Home (`H` / `1~` / `7~`), End (`F` / `4~` / `8~`),
+  Page Up (`5~`), Page Down (`6~`), Delete (`3~`). Shift+Enter is Kitty
+  `ESC [ 13 ; 2 u` or xterm-style `ESC [ 27 ; 2 ; 13 ~`; Alt+Enter is Kitty
+  `ESC [ 13 ; 3 u`, `ESC [ 27 ; 3 ; 13 ~`, or ESC+CR.
+
+  Bytes that never form a documented event (an unknown CSI, an Alt-modified key
+  other than Alt+Enter, a byte that cannot start a UTF-8 grapheme) are dropped.
+  A lone `ESC` is ambiguous: it might be the start of a CSI sequence, so the
+  caller should hold it and re-parse with `flush: true` after a short timeout to
+  get `:esc`.
   """
 
   @esc 0x1B
@@ -27,12 +39,18 @@ defmodule Terra.Input.Parser do
   @space 0x20
   @delete 0x7F
   @utf8_lead 0x80
+  @paste_end "\e[201~"
 
   @type event ::
           :up
           | :down
           | :left
           | :right
+          | :home
+          | :end
+          | :page_up
+          | :page_down
+          | :delete
           | :enter
           | :tab
           | :backspace
@@ -40,13 +58,17 @@ defmodule Terra.Input.Parser do
           | :interrupt
           | {:char, String.t()}
           | {:ctrl, atom}
+          | {:paste, String.t()}
+          | {:shift, :enter}
+          | {:alt, :enter}
 
   @doc """
   Parses every complete event in `buffer`.
 
   Returns `{events, rest}` where `rest` is the unparsed tail. With `flush: true`
-  an incomplete tail is given up on instead of kept: a lone `ESC` becomes `:esc`
-  and a truncated sequence is dropped.
+  an incomplete tail is given up on instead of kept: a lone `ESC` becomes `:esc`,
+  an open bracketed paste is dropped (not split into chars), and a truncated
+  sequence is dropped.
   """
   @spec parse(binary, keyword) :: {[event], binary}
   def parse(buffer, opts \\ []) when is_binary(buffer) do
@@ -121,6 +143,7 @@ defmodule Terra.Input.Parser do
   defp parse_escape(<<>>, true), do: {:event, :esc, ""}
   defp parse_escape(<<"[", rest::binary>>, flush?), do: parse_csi(rest, flush?)
   defp parse_escape(<<"O", rest::binary>>, flush?), do: parse_ss3(rest, flush?)
+  defp parse_escape(<<0x0D, rest::binary>>, _flush?), do: {:event, {:alt, :enter}, rest}
   defp parse_escape(<<_other, rest::binary>>, _flush?), do: {:unknown, rest}
 
   defp parse_csi(rest, flush?), do: scan_csi(rest, <<>>, flush?)
@@ -130,11 +153,17 @@ defmodule Terra.Input.Parser do
     scan_csi(tail, <<params::binary, byte>>, flush?)
   end
 
-  defp scan_csi(<<final, tail::binary>>, params, _flush?)
+  defp scan_csi(<<final, tail::binary>>, params, flush?)
        when final >= @csi_final_min and final <= @csi_final_max do
-    case csi_event(params, final) do
-      :unknown -> {:unknown, tail}
-      event -> {:event, event, tail}
+    case {params, final} do
+      {"200", ?~} ->
+        parse_paste(tail, flush?)
+
+      _other ->
+        case csi_event(params, final) do
+          :unknown -> {:unknown, tail}
+          event -> {:event, event, tail}
+        end
     end
   end
 
@@ -142,11 +171,39 @@ defmodule Terra.Input.Parser do
   defp scan_csi(<<>>, _params, false), do: :incomplete
   defp scan_csi(<<>>, _params, true), do: {:unknown, ""}
 
+  # Body is raw text (may include CR/LF). Held until the end marker; flush drops
+  # the open paste instead of emitting the body as individual char events.
+  defp parse_paste(body, flush?) do
+    case :binary.split(body, @paste_end) do
+      [text, rest] ->
+        {:event, {:paste, text}, rest}
+
+      [_incomplete] when flush? ->
+        {:unknown, ""}
+
+      [_incomplete] ->
+        :incomplete
+    end
+  end
+
   defp csi_event("", ?A), do: :up
   defp csi_event("", ?B), do: :down
   defp csi_event("", ?C), do: :right
   defp csi_event("", ?D), do: :left
+  defp csi_event("", ?H), do: :home
+  defp csi_event("", ?F), do: :end
   defp csi_event("", ?Z), do: {:ctrl, :tab}
+  defp csi_event("1", ?~), do: :home
+  defp csi_event("7", ?~), do: :home
+  defp csi_event("4", ?~), do: :end
+  defp csi_event("8", ?~), do: :end
+  defp csi_event("5", ?~), do: :page_up
+  defp csi_event("6", ?~), do: :page_down
+  defp csi_event("3", ?~), do: :delete
+  defp csi_event("13;2", ?u), do: {:shift, :enter}
+  defp csi_event("13;3", ?u), do: {:alt, :enter}
+  defp csi_event("27;2;13", ?~), do: {:shift, :enter}
+  defp csi_event("27;3;13", ?~), do: {:alt, :enter}
   defp csi_event(_params, _final), do: :unknown
 
   defp parse_ss3(<<>>, false), do: :incomplete
@@ -158,6 +215,8 @@ defmodule Terra.Input.Parser do
       ?B -> {:event, :down, tail}
       ?C -> {:event, :right, tail}
       ?D -> {:event, :left, tail}
+      ?H -> {:event, :home, tail}
+      ?F -> {:event, :end, tail}
       _other -> {:unknown, tail}
     end
   end

@@ -101,6 +101,73 @@ defmodule Terra.InputTest do
     end
   end
 
+  describe "parse/2 navigation keys" do
+    test "home and end from letter and tilde forms" do
+      assert {[:home], ""} = Parser.parse("\e[H")
+      assert {[:home], ""} = Parser.parse("\e[1~")
+      assert {[:home], ""} = Parser.parse("\e[7~")
+      assert {[:end], ""} = Parser.parse("\e[F")
+      assert {[:end], ""} = Parser.parse("\e[4~")
+      assert {[:end], ""} = Parser.parse("\e[8~")
+      assert {[:home], ""} = Parser.parse("\eOH")
+      assert {[:end], ""} = Parser.parse("\eOF")
+    end
+
+    test "page up, page down and delete" do
+      assert {[:page_up], ""} = Parser.parse("\e[5~")
+      assert {[:page_down], ""} = Parser.parse("\e[6~")
+      assert {[:delete], ""} = Parser.parse("\e[3~")
+    end
+  end
+
+  describe "parse/2 shift and alt enter" do
+    test "Kitty CSI u sequences" do
+      assert {[{:shift, :enter}], ""} = Parser.parse("\e[13;2u")
+      assert {[{:alt, :enter}], ""} = Parser.parse("\e[13;3u")
+    end
+
+    test "xterm modifyOtherKeys style sequences" do
+      assert {[{:shift, :enter}], ""} = Parser.parse("\e[27;2;13~")
+      assert {[{:alt, :enter}], ""} = Parser.parse("\e[27;3;13~")
+    end
+
+    test "ESC+CR is {:alt, :enter}" do
+      assert {[{:alt, :enter}], ""} = Parser.parse("\e\r")
+    end
+  end
+
+  describe "parse/2 bracketed paste" do
+    test "a complete paste is one {:paste, text} event" do
+      assert {[{:paste, "hello"}], ""} = Parser.parse("\e[200~hello\e[201~")
+    end
+
+    test "paste body keeps CR and LF instead of turning them into :enter" do
+      assert {[{:paste, "a\rb\nc"}], ""} = Parser.parse("\e[200~a\rb\nc\e[201~")
+    end
+
+    test "incomplete paste is held, not emitted as chars" do
+      assert {[], "\e[200~hello"} = Parser.parse("\e[200~hello")
+      assert {[], "\e[200~"} = Parser.parse("\e[200~")
+    end
+
+    test "a paste split across buffers yields exactly one event" do
+      assert {[], "\e[200~hel"} = Parser.parse("\e[200~hel")
+      assert {[{:paste, "hello"}], ""} = Parser.parse("\e[200~hel" <> "lo\e[201~")
+    end
+
+    test "paste start and end markers can arrive in separate reads" do
+      assert {[], "\e[200~code\n"} = Parser.parse("\e[200~code\n")
+
+      assert {[{:paste, "code\n"}, {:char, "x"}], ""} =
+               Parser.parse("\e[200~code\n" <> "\e[201~x")
+    end
+
+    test "flush drops an open paste instead of splitting it into chars" do
+      assert {[], ""} = Parser.parse("\e[200~hello", flush: true)
+      assert {[{:char, "a"}], ""} = Parser.parse("a\e[200~hi", flush: true)
+    end
+  end
+
   describe "parse/2 UTF-8 and graphemes" do
     test "a 2-byte character split across two reads becomes one char event" do
       assert {[], <<0xC3>>} = Parser.parse(<<0xC3>>)
@@ -237,7 +304,12 @@ defmodule Terra.InputTest do
        [{:char, "é"}]},
       {"Ctrl+C is an interrupt event", [<<0x03>>], [:interrupt]},
       {"an unknown CSI sequence is dropped", ["\e[1;5A"], []},
-      {"an unknown escape sequence is dropped", ["\ej"], []}
+      {"an unknown escape sequence is dropped", ["\ej"], []},
+      {"bracketed paste split across reads is one paste event", ["\e[200~hel", "lo\r\n\e[201~"],
+       [{:paste, "hello\r\n"}]},
+      {"home and delete CSI keys", ["\e[H", "\e[3~"], [:home, :delete]},
+      {"Kitty shift+enter", ["\e[13;2u"], [{:shift, :enter}]},
+      {"alt+enter via ESC+CR", ["\e\r"], [{:alt, :enter}]}
     ]
 
     for {name, chunks, expected} <- @fixtures do
