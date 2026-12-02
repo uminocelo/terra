@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Terra 1.3 effects foundation** (US-7):
+  - `{:batch, [cmd]}` and `{:sequence, [cmd]}` (nested lists flatten; sequence
+    waits for one-shot results / stream exit; nested batch waits for all children).
+  - `{:task, fun, msg}` — run a 0-arity function off the view path; delivers
+    `{msg, {:ok, value} | {:error, reason}}`.
+  - Runtime option `:coalesce_ms` — optional render coalescing (off by default);
+    `Terra.Test.paint_count/1` for assertions.
+
 - **Terra 1.2 chat-capable stack** (MVP walking skeleton):
   - `{:stream, cmd, msg}` / opts with `line: true`; `{:port_write, id, iodata, msg}`;
     `{:port_kill, id, msg}` (`{:port, …}` unchanged).

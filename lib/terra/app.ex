@@ -30,12 +30,17 @@ defmodule Terra.App do
       {:stream, cmd, msg, opts}
       {:port_write, id, iodata, msg}
       {:port_kill, id, msg}
+      {:batch, [cmd]}
+      {:sequence, [cmd]}
+      {:task, fun, msg}
 
   After `ms` milliseconds the runtime delivers `msg` to `update/2`. File and
   port commands deliver `{msg, {:ok, data} | {:error, reason}}` instead. Stream
   commands deliver `{msg, {:chunk, data, id}}` or `{msg, {:line, data, id}}`,
-  then `{msg, {:exit, status, id}}`; see `Terra.Command` for the exact shapes.
-  `init/1` may return commands so a monitor or spinner can start polling
+  then `{msg, {:exit, status, id}}`. `{:batch, …}` starts children together;
+  `{:sequence, …}` starts the next after the previous completes; `{:task, fun, msg}`
+  runs a 0-arity function off the view path. See `Terra.Command` for the exact
+  shapes. `init/1` may return commands so a monitor or spinner can start polling
   immediately.
   """
 

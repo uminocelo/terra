@@ -21,6 +21,13 @@ defmodule Terra.Command do
       `{msg, :ok}` or `{msg, {:error, reason}}` (`:unknown_id`, write failures).
     * `{:port_kill, id, msg}`: stops a live stream; delivers
       `{msg, {:exit, :killed, id}}` or `{msg, {:error, :unknown_id}}`.
+    * `{:batch, cmds}`: starts every child command without waiting. Nested lists
+      are flattened; nested `{:batch, …}` / `{:sequence, …}` recurse.
+    * `{:sequence, cmds}`: starts the next child after the previous one completes
+      (one-shot result, stream exit/error, or write/kill ack). Nested lists and
+      nested sequences flatten; a nested batch waits for all of its children.
+    * `{:task, fun, msg}`: runs a 0-arity function off the view path; delivers
+      `{msg, {:ok, value}}` or `{msg, {:error, reason}}` (raise / throw / exit).
 
   A non-zero exit status is not an error: the command ran and produced output,
   and the app decides what that output means (a failing `mix test` run is still
@@ -40,6 +47,9 @@ defmodule Terra.Command do
           | {:stream, binary, term, keyword}
           | {:port_write, stream_id, iodata, term}
           | {:port_kill, stream_id, term}
+          | {:batch, [t]}
+          | {:sequence, [t]}
+          | {:task, (-> term), term}
 
   @doc false
   @spec run(t(), pid) :: pid
@@ -49,6 +59,22 @@ defmodule Terra.Command do
 
   def run({:port, cmd, msg}, runtime) when is_binary(cmd) do
     spawn_link(fn -> send(runtime, {:terra_command, self(), msg, run_port(cmd)}) end)
+  end
+
+  def run({:task, fun, msg}, runtime) when is_function(fun, 0) do
+    spawn_link(fn ->
+      result =
+        try do
+          {:ok, fun.()}
+        rescue
+          error -> {:error, error}
+        catch
+          :throw, value -> {:error, {:throw, value}}
+          :exit, reason -> {:error, {:exit, reason}}
+        end
+
+      send(runtime, {:terra_command, self(), msg, result})
+    end)
   end
 
   @doc false

@@ -30,6 +30,9 @@ def update({:loaded, {:error, reason}}, state), do: %{state | error: inspect(rea
 | `{:stream, cmd, msg, opts}` | Same, with `line: true` to get `{msg, {:line, data, id}}` instead of chunks (partial final line flushed on exit) |
 | `{:port_write, id, iodata, msg}` | `{msg, :ok}` or `{msg, {:error, :unknown_id \| reason}}` |
 | `{:port_kill, id, msg}` | `{msg, {:exit, :killed, id}}` or `{msg, {:error, :unknown_id}}` |
+| `{:batch, [cmd]}` | Starts every child without waiting; nested lists flatten |
+| `{:sequence, [cmd]}` | Starts the next child after the previous completes |
+| `{:task, fun, msg}` | `{msg, {:ok, value}}` or `{msg, {:error, reason}}` (raise/throw/exit) |
 
 A non-zero exit status from a port or stream command is data, not an error: the
 command ran and produced output, and your app decides what that output means. A
@@ -39,12 +42,32 @@ failing `mix test` run is still parseable. Empty stream chunks are skipped.
 you need tokens or lines while the process is still running; keep the opaque
 `id` from chunk/line/exit deliveries to write stdin or cancel.
 
+Use `{:batch, …}` when several effects should start together, and `{:sequence, …}`
+when the next effect must wait for the previous result (or stream exit). Nested
+lists inside batch/sequence are flattened; a nested batch inside a sequence waits
+for all of its children before the next step. `{:task, fun, msg}` runs any
+0-arity function off the view path (HTTP, hashing, keychain reads).
+
+### Frame coalescing
+
+Pass `coalesce_ms: 16` (or any positive integer) to `Terra.run/2` /
+`Terra.Test.start/2` to coalesce rapid renders into at most one paint per
+window. The latest state is always painted when the window ends. Default is
+off, so each update still paints immediately.
+
 Return a list of commands to schedule several at once, and return commands from
 `init/1` to start work immediately:
 
 ```elixir
 def init(_opts) do
-  {%{status: :running}, [{:port, "mix test --no-color", :ran}, {:tick, 150, :tick}]}
+  {%{status: :running},
+   [
+     {:batch,
+      [
+        {:port, "mix test --no-color", :ran},
+        {:tick, 150, :tick}
+      ]}
+   ]}
 end
 ```
 

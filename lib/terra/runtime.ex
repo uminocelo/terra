@@ -33,6 +33,9 @@ defmodule Terra.Runtime do
   | `:width`, `:height` | terminal size, else 80x24 | render size |
   | `:theme` | `Terra.Theme.default/0` | colors views read at render time |
   | `:events` | `[]` | events to apply right after `init/1` |
+  | `:coalesce_ms` | `nil` (off) | when a positive integer, coalesce rapid
+    renders into at most one paint per window; last state is always painted.
+    Default off preserves one paint per update. |
 
   ## Resize
 
@@ -70,6 +73,11 @@ defmodule Terra.Runtime do
             timers: [],
             commands: [],
             streams: %{},
+            sequences: [],
+            coalesce_ms: nil,
+            coalesce_timer: nil,
+            coalesce_dirty?: false,
+            paint_count: 0,
             resize?: false,
             theme: nil,
             prev_grid: nil,
@@ -193,6 +201,12 @@ defmodule Terra.Runtime do
     Process.flag(:trap_exit, true)
     Code.ensure_loaded(module)
 
+    coalesce_ms =
+      case Keyword.get(opts, :coalesce_ms) do
+        ms when is_integer(ms) and ms > 0 -> ms
+        _other -> nil
+      end
+
     state = %__MODULE__{
       module: module,
       owner: Keyword.get(opts, :owner, self()),
@@ -200,7 +214,8 @@ defmodule Terra.Runtime do
       terminal_backend: Keyword.get(opts, :terminal_backend, Terminal.TTY),
       theme: Keyword.get(opts, :theme),
       width: Keyword.get(opts, :width, 80),
-      height: Keyword.get(opts, :height, 24)
+      height: Keyword.get(opts, :height, 24),
+      coalesce_ms: coalesce_ms
     }
 
     state = %{state | monitor: monitor_owner(state.owner)}
@@ -257,6 +272,7 @@ defmodule Terra.Runtime do
 
   def handle_call(:frame, _from, state), do: {:reply, state.last_frame, state}
   def handle_call(:state, _from, state), do: {:reply, state.app_state, state}
+  def handle_call(:paint_count, _from, state), do: {:reply, state.paint_count, state}
 
   @impl true
   def handle_cast({:event, event}, state), do: handle_delivery(state, [event])
@@ -281,22 +297,50 @@ defmodule Terra.Runtime do
     end
   end
 
-  def handle_info({:terra_tick, msg}, state) do
-    case apply_update(state, msg) do
-      {:ok, state} -> {:noreply, state}
-      {:quit, state} -> finish_stop(state)
-      {:error, error, state} -> {:stop, error, state}
+  def handle_info({:terra_tick, msg}, state), do: handle_tick(state, msg, nil)
+  def handle_info({:terra_tick, msg, token}, state), do: handle_tick(state, msg, token)
+
+  def handle_info(:terra_coalesce_paint, state) do
+    state = %{state | coalesce_timer: nil}
+
+    if state.coalesce_dirty? do
+      case render(%{state | coalesce_dirty?: false}) do
+        {:ok, state} -> {:noreply, state}
+        {:error, error} -> {:stop, error, state}
+      end
+    else
+      {:noreply, state}
     end
+  end
+
+  def handle_info({:terra_seq_done, token}, state) do
+    {:noreply, complete_token(state, {:seq_done, token})}
   end
 
   def handle_info({:terra_command, pid, msg, result}, state) do
     state = %{state | commands: List.delete(state.commands, pid)}
-    continue_update(state, {msg, result})
+
+    case continue_update(state, {msg, result}) do
+      {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
+      other -> other
+    end
   end
 
   def handle_info({:terra_stream, pid, msg, {:error, reason}}, state) do
-    state = drop_stream_by_pid(state, pid)
-    continue_update(state, {msg, {:error, reason}})
+    {meta, state} = pop_stream_by_pid(state, pid)
+
+    # Synthetic unknown-id kills use pid nil; sequenced unknown kills wait on {:ack, msg}.
+    token =
+      cond do
+        meta -> {:stream, meta.id}
+        is_nil(pid) -> {:ack, msg}
+        true -> nil
+      end
+
+    case continue_update(state, {msg, {:error, reason}}) do
+      {:noreply, state} -> {:noreply, maybe_complete(state, token)}
+      other -> other
+    end
   end
 
   def handle_info({:terra_stream, _pid, msg, {:chunk, data, id}}, state) do
@@ -311,11 +355,19 @@ defmodule Terra.Runtime do
     {meta, state} = pop_stream(state, id, pid)
     deliver_msg = if meta && meta.kill_msg, do: meta.kill_msg, else: msg
     exit_status = if meta && meta.kill_msg, do: :killed, else: status
-    continue_update(state, {deliver_msg, {:exit, exit_status, id}})
+    token = if meta, do: {:stream, meta.id}, else: {:stream, id}
+
+    case continue_update(state, {deliver_msg, {:exit, exit_status, id}}) do
+      {:noreply, state} -> {:noreply, complete_token(state, token)}
+      other -> other
+    end
   end
 
   def handle_info({:terra_stream_write, _pid, msg, result}, state) do
-    continue_update(state, {msg, result})
+    case continue_update(state, {msg, result}) do
+      {:noreply, state} -> {:noreply, complete_token(state, {:ack, msg})}
+      other -> other
+    end
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %__MODULE__{monitor: ref} = state) do
@@ -341,7 +393,10 @@ defmodule Terra.Runtime do
             {msg, {:error, reason}}
           end
 
-        continue_update(state, message)
+        case continue_update(state, message) do
+          {:noreply, state} -> {:noreply, complete_token(state, {:stream, id})}
+          other -> other
+        end
     end
   end
 
@@ -349,12 +404,21 @@ defmodule Terra.Runtime do
 
   @impl true
   def terminate(_reason, state) do
+    cancel_coalesce_timer(state)
     cancel_timers(state.timers)
     cancel_commands(state.commands)
     cancel_streams(state.streams)
     unsubscribe_resize(state)
     restore(state)
     :ok
+  end
+
+  defp handle_tick(state, msg, token) do
+    case apply_update(state, msg) do
+      {:ok, state} -> {:noreply, maybe_complete(state, token && {:tick, token})}
+      {:quit, state} -> finish_stop(state)
+      {:error, error, state} -> {:stop, error, state}
+    end
   end
 
   defp continue_update(state, msg) do
@@ -364,6 +428,9 @@ defmodule Terra.Runtime do
       {:error, error, state} -> {:stop, error, state}
     end
   end
+
+  defp maybe_complete(state, nil), do: state
+  defp maybe_complete(state, token), do: complete_token(state, token)
 
   defp resize_and_reply(state, width, height) do
     case push_resize(state, width, height) do
@@ -565,13 +632,24 @@ defmodule Terra.Runtime do
   end
 
   defp render_step(state) do
-    case render(state) do
-      {:ok, state} -> {:ok, state}
-      {:error, error} -> {:error, error, state}
+    if coalesce_enabled?(state) do
+      state =
+        state
+        |> Map.put(:coalesce_dirty?, true)
+        |> ensure_coalesce_timer()
+
+      {:ok, state}
+    else
+      case render(state) do
+        {:ok, state} -> {:ok, state}
+        {:error, error} -> {:error, error, state}
+      end
     end
   end
 
   defp render_quit(state) do
+    state = flush_coalesce(state)
+
     case render(state) do
       {:ok, state} -> {:quit, state}
       {:error, error} -> {:error, error, state}
@@ -587,7 +665,13 @@ defmodule Terra.Runtime do
 
   defp paint(%__MODULE__{terminal?: false} = state, view) do
     grid = grid(state, view)
-    %{state | prev_grid: grid, last_frame: Renderer.to_text(grid)}
+
+    %{
+      state
+      | prev_grid: grid,
+        last_frame: Renderer.to_text(grid),
+        paint_count: state.paint_count + 1
+    }
   end
 
   defp paint(state, view) do
@@ -598,7 +682,29 @@ defmodule Terra.Runtime do
       bytes -> write(state, bytes)
     end
 
-    %{state | prev_grid: grid}
+    %{state | prev_grid: grid, paint_count: state.paint_count + 1}
+  end
+
+  defp coalesce_enabled?(%__MODULE__{coalesce_ms: ms}), do: is_integer(ms) and ms > 0
+
+  defp ensure_coalesce_timer(%__MODULE__{coalesce_timer: ref} = state) when is_reference(ref),
+    do: state
+
+  defp ensure_coalesce_timer(state) do
+    ref = Process.send_after(self(), :terra_coalesce_paint, state.coalesce_ms)
+    %{state | coalesce_timer: ref}
+  end
+
+  defp flush_coalesce(state) do
+    state = cancel_coalesce_timer(state)
+    %{state | coalesce_dirty?: false}
+  end
+
+  defp cancel_coalesce_timer(%__MODULE__{coalesce_timer: nil} = state), do: state
+
+  defp cancel_coalesce_timer(state) do
+    Process.cancel_timer(state.coalesce_timer)
+    %{state | coalesce_timer: nil}
   end
 
   defp write(state, bytes) do
@@ -616,6 +722,16 @@ defmodule Terra.Runtime do
     Enum.reduce(commands, state, fn command, state -> schedule_one(state, command) end)
   end
 
+  defp schedule_one(state, {:batch, cmds}) when is_list(cmds) do
+    cmds
+    |> flatten_command_lists()
+    |> Enum.reduce(state, fn command, state -> schedule_one(state, command) end)
+  end
+
+  defp schedule_one(state, {:sequence, cmds}) when is_list(cmds) do
+    start_sequence(state, flatten_sequence_cmds(cmds))
+  end
+
   defp schedule_one(state, {:tick, ms, msg}) when is_integer(ms) and ms >= 0 do
     ref = Process.send_after(self(), {:terra_tick, msg}, ms)
     %{state | timers: [ref | state.timers]}
@@ -629,12 +745,18 @@ defmodule Terra.Runtime do
     %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
   end
 
+  defp schedule_one(state, {:task, fun, _msg} = command) when is_function(fun, 0) do
+    %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
+  end
+
   defp schedule_one(state, {:stream, cmd, msg}) when is_binary(cmd) do
-    start_stream(state, cmd, msg, [])
+    {state, _id} = start_stream(state, cmd, msg, [])
+    state
   end
 
   defp schedule_one(state, {:stream, cmd, msg, opts}) when is_binary(cmd) and is_list(opts) do
-    start_stream(state, cmd, msg, opts)
+    {state, _id} = start_stream(state, cmd, msg, opts)
+    state
   end
 
   defp schedule_one(state, {:port_write, id, iodata, msg}) when is_reference(id) do
@@ -663,11 +785,154 @@ defmodule Terra.Runtime do
 
   defp schedule_one(state, _other), do: state
 
+  defp start_sequence(state, cmds, done \\ nil)
+  defp start_sequence(state, [], nil), do: state
+
+  defp start_sequence(state, [], done) do
+    Kernel.send(self(), {:terra_seq_done, done})
+    state
+  end
+
+  defp start_sequence(state, [command | rest], done) do
+    case schedule_with_token(state, command) do
+      {state, :noop} ->
+        start_sequence(state, rest, done)
+
+      {state, token} ->
+        entry = %{token: token, remaining: rest, done: done}
+        %{state | sequences: [entry | state.sequences]}
+    end
+  end
+
+  defp schedule_with_token(state, {:batch, cmds}) when is_list(cmds) do
+    cmds = flatten_command_lists(cmds)
+
+    {state, tokens} =
+      Enum.reduce(cmds, {state, []}, fn command, {state, tokens} ->
+        case schedule_with_token(state, command) do
+          {state, :noop} -> {state, tokens}
+          {state, token} -> {state, [token | tokens]}
+        end
+      end)
+
+    case tokens do
+      [] -> {state, :noop}
+      [token] -> {state, token}
+      tokens -> {state, {:wait_all, MapSet.new(tokens)}}
+    end
+  end
+
+  defp schedule_with_token(state, {:sequence, cmds}) when is_list(cmds) do
+    done = make_ref()
+    state = start_sequence(state, flatten_sequence_cmds(cmds), done)
+    {state, {:seq_done, done}}
+  end
+
+  defp schedule_with_token(state, {:tick, ms, msg}) when is_integer(ms) and ms >= 0 do
+    token = make_ref()
+    ref = Process.send_after(self(), {:terra_tick, msg, token}, ms)
+    state = %{state | timers: [ref | state.timers]}
+    {state, {:tick, token}}
+  end
+
+  defp schedule_with_token(state, {:read_file, _path, _msg} = command) do
+    pid = Terra.Command.run(command, self())
+    {%{state | commands: [pid | state.commands]}, {:cmd, pid}}
+  end
+
+  defp schedule_with_token(state, {:port, _cmd, _msg} = command) do
+    pid = Terra.Command.run(command, self())
+    {%{state | commands: [pid | state.commands]}, {:cmd, pid}}
+  end
+
+  defp schedule_with_token(state, {:task, fun, _msg} = command) when is_function(fun, 0) do
+    pid = Terra.Command.run(command, self())
+    {%{state | commands: [pid | state.commands]}, {:cmd, pid}}
+  end
+
+  defp schedule_with_token(state, {:stream, cmd, msg}) when is_binary(cmd) do
+    {state, id} = start_stream(state, cmd, msg, [])
+    {state, {:stream, id}}
+  end
+
+  defp schedule_with_token(state, {:stream, cmd, msg, opts})
+       when is_binary(cmd) and is_list(opts) do
+    {state, id} = start_stream(state, cmd, msg, opts)
+    {state, {:stream, id}}
+  end
+
+  defp schedule_with_token(state, {:port_write, id, iodata, msg}) when is_reference(id) do
+    state = schedule_one(state, {:port_write, id, iodata, msg})
+    {state, {:ack, msg}}
+  end
+
+  defp schedule_with_token(state, {:port_kill, id, msg}) when is_reference(id) do
+    state = schedule_one(state, {:port_kill, id, msg})
+    # Kill completion arrives as stream exit with the kill msg; track the stream id.
+    case Map.fetch(state.streams, id) do
+      {:ok, _} -> {state, {:stream, id}}
+      :error -> {state, {:ack, msg}}
+    end
+  end
+
+  defp schedule_with_token(state, _other), do: {state, :noop}
+
+  defp flatten_sequence_cmds(cmds) do
+    cmds
+    |> flatten_command_lists()
+    |> Enum.flat_map(fn
+      {:sequence, nested} when is_list(nested) -> flatten_sequence_cmds(nested)
+      other -> [other]
+    end)
+  end
+
+  defp flatten_command_lists(cmds) when is_list(cmds) do
+    Enum.flat_map(cmds, fn
+      list when is_list(list) -> flatten_command_lists(list)
+      other -> [other]
+    end)
+  end
+
+  defp complete_token(state, token) do
+    {to_start, sequences} =
+      Enum.reduce(state.sequences, {[], []}, fn entry, {starts, keep} ->
+        case reduce_token(entry.token, token) do
+          :done -> {[{entry.remaining, entry.done} | starts], keep}
+          {:cont, new_token} -> {starts, [%{entry | token: new_token} | keep]}
+          :miss -> {starts, [entry | keep]}
+        end
+      end)
+
+    state = %{state | sequences: Enum.reverse(sequences)}
+
+    Enum.reduce(Enum.reverse(to_start), state, fn {remaining, done}, state ->
+      start_sequence(state, remaining, done)
+    end)
+  end
+
+  defp reduce_token(token, leaf) when token == leaf, do: :done
+
+  defp reduce_token({:wait_all, pending}, leaf) do
+    if MapSet.member?(pending, leaf) do
+      pending = MapSet.delete(pending, leaf)
+
+      if MapSet.size(pending) == 0 do
+        :done
+      else
+        {:cont, {:wait_all, pending}}
+      end
+    else
+      :miss
+    end
+  end
+
+  defp reduce_token(_token, _leaf), do: :miss
+
   defp start_stream(state, cmd, msg, opts) do
     id = make_ref()
     pid = Terra.Command.start_stream(cmd, msg, opts, self(), id)
     entry = %{pid: pid, msg: msg, kill_msg: nil, id: id}
-    %{state | streams: Map.put(state.streams, id, entry)}
+    {%{state | streams: Map.put(state.streams, id, entry)}, id}
   end
 
   defp pop_stream(state, id, pid) do
@@ -679,11 +944,6 @@ defmodule Terra.Runtime do
       {meta, streams} ->
         {meta, %{state | streams: streams}}
     end
-  end
-
-  defp drop_stream_by_pid(state, pid) do
-    {_meta, state} = pop_stream_by_pid(state, pid)
-    state
   end
 
   defp pop_stream_by_pid(state, pid) do

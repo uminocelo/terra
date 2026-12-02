@@ -161,6 +161,15 @@ defmodule Terra.Test do
   @spec state(pid) :: term
   def state(pid) when is_pid(pid), do: GenServer.call(pid, :state, @call_timeout)
 
+  @doc """
+  Returns how many times the runtime has painted a frame.
+
+  Useful for asserting `:coalesce_ms` behaviour: with coalescing on, a burst of
+  updates should produce fewer paints than updates.
+  """
+  @spec paint_count(pid) :: non_neg_integer
+  def paint_count(pid) when is_pid(pid), do: GenServer.call(pid, :paint_count, @call_timeout)
+
   @doc "Re-queries the size and pushes `{:resize, w, h}` into the app."
   @spec resize(pid) :: :ok
   def resize(pid) when is_pid(pid), do: Runtime.resize(pid)
