@@ -59,6 +59,37 @@ defmodule Terra.Widget do
       Terra.Widget.password_event(event, value, cursor)
 
   Same OutMsgs as `input_event/3`; each grapheme renders as `*`.
+
+  ## Tabs
+
+      Terra.Widget.tabs(["Chat", "Logs"], selected: 0)
+      Terra.Widget.tabs([{:chat, "Chat"}, {:logs, "Logs"}], selected: 1)
+      Terra.Widget.tabs_event(event, selected, count)
+
+  `tabs_event/3` returns `{:select, index}` for left/right/tab (and Shift-Tab),
+  `{:chosen, index}` for Enter, or `:ignore`. The parent owns the index.
+
+  ## Status bar / footer
+
+      Terra.Widget.status_bar(["ready", "q quit"])
+      Terra.Widget.status_bar([{:left, ["moon-a"]}, {:right, ["? help"]}])
+      Terra.Widget.footer(["hint"])
+
+  One row. A plain list of binaries/views is joined with ` │ `. Pass
+  `{:left, items}` / `{:right, items}` to push the right cluster with a spacer.
+  `footer/2` is an alias of `status_bar/2`.
+
+  ## Modal
+
+      Terra.Widget.modal("Delete this?", kind: :confirm)
+      Terra.Widget.modal("Name:", kind: :prompt, value: name, cursor: cursor)
+      Terra.Widget.modal("Boom", kind: :error)
+      Terra.Widget.modal_event(event, %{kind: :confirm})
+
+  Parent-owned: render returns a bordered `View`; keep dialog state in the app.
+  OutMsgs: confirm → `:confirm` | `:cancel`; prompt → `{:edit, value, cursor}` |
+  `{:submit, value}` | `:cancel`; error → `:dismiss`. Wrap with `View.overlay/3`
+  and layer `:row`/`:col` to center over the main UI.
   """
 
   alias Terra.View
@@ -70,6 +101,7 @@ defmodule Terra.Widget do
   @filled "█"
   @empty "░"
   @password_mask "*"
+  @status_sep " │ "
 
   @doc """
   Renders a list, highlighting `:selected`.
@@ -545,6 +577,157 @@ defmodule Terra.Widget do
     input_event(event, value, cursor, opts)
   end
 
+  @doc """
+  Renders a horizontal tab bar.
+
+  `items` are binaries or `{id, label}` tuples (ids are ignored here; selection is
+  by index). Options: `:selected` (default 0), `:width` (optional).
+  """
+  @spec tabs([binary | {term, binary}], keyword) :: View.t()
+  def tabs(items, opts \\ []) when is_list(items) do
+    selected = Keyword.get(opts, :selected, 0) || 0
+    width = Keyword.get(opts, :width)
+
+    children =
+      items
+      |> Enum.with_index()
+      |> Enum.map(fn {item, index} ->
+        label = tab_label(item)
+        style = if index == selected, do: [reverse: true], else: []
+        View.text(" #{label} ", style)
+      end)
+
+    stack_opts =
+      [gap: 0]
+      |> then(fn stack_opts ->
+        if is_integer(width), do: Keyword.put(stack_opts, :width, width), else: stack_opts
+      end)
+
+    View.hstack(children, stack_opts)
+  end
+
+  @doc """
+  Turns a tabs event into a documented value for the parent.
+
+  Returns `{:select, index}` for `:left` / `:right` / `:tab` / `{:ctrl, :tab}`,
+  `{:chosen, index}` for Enter, or `:ignore`.
+  """
+  @spec tabs_event(Terra.event(), non_neg_integer, non_neg_integer) ::
+          {:select, non_neg_integer} | {:chosen, non_neg_integer} | :ignore
+  def tabs_event(event, selected, count)
+
+  def tabs_event(_event, _selected, 0), do: :ignore
+
+  def tabs_event(event, selected, count) when event in [:right, :tab],
+    do: {:select, rem(selected + 1, count)}
+
+  def tabs_event(event, selected, count) when event in [:left, {:ctrl, :tab}],
+    do: {:select, rem(selected - 1 + count, count)}
+
+  def tabs_event(:enter, selected, _count), do: {:chosen, selected}
+  def tabs_event(_event, _selected, _count), do: :ignore
+
+  @doc """
+  Renders a one-row status bar.
+
+  A plain list of binaries or views is joined with ` │ `. Pass
+  `[{:left, items}, {:right, items}]` to put a spacer between clusters so the
+  right side stays trailing.
+  """
+  @spec status_bar([term], keyword) :: View.t()
+  def status_bar(segments, opts \\ []) when is_list(segments) do
+    children = status_children(segments)
+    stack_opts = opts |> Keyword.take([:width, :height]) |> Keyword.put_new(:height, 1)
+    View.hstack(children, stack_opts)
+  end
+
+  @doc "Alias for `status_bar/2`."
+  @spec footer([term], keyword) :: View.t()
+  def footer(segments, opts \\ []), do: status_bar(segments, opts)
+
+  @doc """
+  Renders a parent-owned modal dialog as a bordered view.
+
+  Options:
+
+  - `:kind` — `:confirm` (default), `:prompt`, or `:error`
+  - `:title` — overrides the kind default
+  - `:border` — border style (error defaults to `:thick`)
+  - `:value` / `:cursor` — prompt field contents
+  - `:padding` — box padding (default 1)
+
+  Center it with `View.overlay/3` and layer `:row`/`:col`.
+  """
+  @spec modal(binary | View.t(), keyword) :: View.t()
+  def modal(body, opts \\ [])
+
+  def modal(body, opts) when is_binary(body) and is_list(opts) do
+    kind = Keyword.get(opts, :kind, :confirm)
+    title = Keyword.get(opts, :title, modal_title(kind))
+    border = Keyword.get(opts, :border, modal_border(kind))
+    padding = Keyword.get(opts, :padding, 1)
+
+    content =
+      case kind do
+        :prompt ->
+          value = Keyword.get(opts, :value, "")
+          cursor = Keyword.get(opts, :cursor, String.length(value))
+
+          View.vstack([
+            View.text(body),
+            input(value, cursor: cursor, focused: true)
+          ])
+
+        :confirm ->
+          View.vstack([
+            View.text(body),
+            View.text("y/enter confirm · n/esc cancel", dim: true)
+          ])
+
+        :error ->
+          View.vstack([
+            View.text(body),
+            View.text("enter/esc dismiss", dim: true)
+          ])
+
+        _other ->
+          View.text(body)
+      end
+
+    View.box(content, title: title, border: border, padding: padding)
+  end
+
+  def modal(body, opts) when is_tuple(body) and is_list(opts) do
+    kind = Keyword.get(opts, :kind, :confirm)
+    title = Keyword.get(opts, :title, modal_title(kind))
+    border = Keyword.get(opts, :border, modal_border(kind))
+    padding = Keyword.get(opts, :padding, 1)
+    View.box(body, title: title, border: border, padding: padding)
+  end
+
+  @doc """
+  Turns a modal event into a documented value for the parent.
+
+  `state` is a map with at least `:kind`. Confirm uses `:confirm` / `:cancel`;
+  prompt delegates to `input_event/3` (`:value` and `:cursor` required); error
+  returns `:dismiss` on Enter or Escape.
+  """
+  @spec modal_event(Terra.event(), map) ::
+          :confirm
+          | :cancel
+          | :dismiss
+          | {:edit, binary, non_neg_integer}
+          | {:submit, binary}
+          | :ignore
+  def modal_event(event, state) when is_map(state) do
+    case Map.get(state, :kind, :confirm) do
+      :confirm -> confirm_event(event)
+      :prompt -> prompt_event(event, state)
+      :error -> error_event(event)
+      _other -> :ignore
+    end
+  end
+
   defp row_style(true, true), do: [reverse: true]
   defp row_style(true, false), do: [underline: true]
   defp row_style(false, _focused), do: []
@@ -829,4 +1012,71 @@ defmodule Terra.Widget do
     |> String.replace("\r\n", "\n")
     |> String.replace("\r", "\n")
   end
+
+  defp tab_label({_id, label}), do: to_string(label)
+  defp tab_label(label), do: to_string(label)
+
+  defp status_children(segments) do
+    if status_lr_clusters?(segments) do
+      left =
+        Enum.find_value(segments, fn
+          {:left, v} -> v
+          _ -> nil
+        end) || []
+
+      right =
+        Enum.find_value(segments, fn
+          {:right, v} -> v
+          _ -> nil
+        end) || []
+
+      status_cluster(left) ++ [View.spacer()] ++ status_cluster(right)
+    else
+      segments
+      |> Enum.map(&status_segment/1)
+      |> Enum.intersperse(View.text(@status_sep))
+    end
+  end
+
+  defp status_lr_clusters?(segments) when segments == [], do: false
+
+  defp status_lr_clusters?(segments) do
+    Enum.all?(segments, fn
+      {:left, _} -> true
+      {:right, _} -> true
+      _other -> false
+    end)
+  end
+
+  defp status_cluster(items) do
+    items
+    |> List.wrap()
+    |> Enum.map(&status_segment/1)
+    |> Enum.intersperse(View.text(@status_sep))
+  end
+
+  defp status_segment(text) when is_binary(text), do: View.text(text)
+  defp status_segment(view) when is_tuple(view), do: view
+  defp status_segment(other), do: View.text(to_string(other))
+
+  defp modal_title(:confirm), do: "Confirm"
+  defp modal_title(:prompt), do: "Prompt"
+  defp modal_title(:error), do: "Error"
+  defp modal_title(_kind), do: "Dialog"
+
+  defp modal_border(:error), do: :thick
+  defp modal_border(_kind), do: :single
+
+  defp confirm_event(event) when event in [:enter, {:char, "y"}, {:char, "Y"}], do: :confirm
+  defp confirm_event(event) when event in [:esc, {:char, "n"}, {:char, "N"}], do: :cancel
+  defp confirm_event(_event), do: :ignore
+
+  defp prompt_event(event, state) do
+    value = Map.get(state, :value, "")
+    cursor = Map.get(state, :cursor, String.length(value))
+    input_event(event, value, cursor)
+  end
+
+  defp error_event(event) when event in [:enter, :esc], do: :dismiss
+  defp error_event(_event), do: :ignore
 end
