@@ -111,9 +111,22 @@ end
 | Multiline prompt | `draft`, `cursor` | `Widget.textarea` / `textarea_event` |
 | Sidebar roster | `selected`, items | `Widget.list` / `list_event` |
 | Tabs / modal / palette | open flag + selection | `Widget.tabs`, `modal`, `command_palette` |
+| Toast queue | list of `{id, message, level}` + ticks | `Widget.toast` / `toast_tick` / `toast_event` |
+| Tree (channels → moons) | `expanded` MapSet + selected id | `Widget.tree` / `tree_event` |
+| Setup wizard | field values, errors, focus | `Widget.form` / `form_event` / `form_validate` |
+| Attach file | `cwd`, entry list, selected | `Widget.file_picker` / `file_picker_event` |
+| Badge / pages / timer / spark | label, page index, elapsed ms, series | `badge`, `paginator`, `timer`, `sparkline` |
 
-Use `View.overlay/3` to layer a modal or command palette over the main shell.
+Use `View.overlay/3` to layer a modal, command palette, or toast over the main shell.
 Use `Terra.Key` so the same binding list drives matching and help.
+
+### Later widgets (US-13)
+
+Toasts, trees, form controls, and the file picker follow the same parent-owned
+rule: render with the widget function, keep state in the app, and pattern-match
+OutMsgs from `*_event` helpers. File picker unit tests pass fixture entry lists
+(`%{name:, type: :file | :dir}`) — the widget never reads the filesystem; apps
+that need a listing use `{:read_file, …}` / port commands after a pick.
 
 ## Reference in this repo
 
