@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- **Richer widgets** (US-13, Later / 1.4+):
+  - `Widget.toast/2`, `toast_tick/1`, `toast_event/2` — overlay-friendly notifications
+    with parent-owned queue and timeout dismiss.
+  - `Widget.badge/1` (`tag/1` / `pill/1` aliases), `paginator/2` + `paginator_event/3`,
+    `timer/2` / `stopwatch/2` + `timer_format/2`.
+  - `Widget.tree/2` + `tree_event/2` — expand/collapse, keyboard selection, empty state.
+  - `Widget.sparkline/2` — fixed-width bars; empty/single-point safe; optional min/max/height.
+  - Form controls: `checkbox/2`, `radio/2`, `select/2` with event helpers; `form/2`,
+    `form_event/2`, `form_validate/2` (submit validation, focus first error).
+  - `Widget.file_picker/2` + `file_picker_event/2` — dirs vs files, navigate/select,
+    optional extension filter (fixture entries; no FS in unit tests).
+
 ## 1.3.0
 
 Ships Terra 1.2 (chat-capable MVP) and Terra 1.3 (app shell) together — first
