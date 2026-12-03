@@ -4,6 +4,9 @@ defmodule Terra.Terminal.ANSI do
 
   Pure data, no IO. `Terra.Terminal` turns these into writes; the terminal owner
   uses them for the restore sequence.
+
+  Cursor shape (DECSCUSR) and OSC 2 window title are best-effort: terminals that
+  do not implement them ignore the bytes, so helpers are safe no-ops there.
   """
 
   @doc "Enters (`true`) or leaves (`false`) the alternate screen buffer."
@@ -15,6 +18,28 @@ defmodule Terra.Terminal.ANSI do
   @spec cursor(:hide | :show) :: binary
   def cursor(:hide), do: "\e[?25l"
   def cursor(:show), do: "\e[?25h"
+
+  @doc """
+  Sets the cursor shape via DECSCUSR.
+
+  Shapes: `:block`, `:underline`, `:bar`, or `:default` (terminal reset).
+  Unsupported terminals ignore the sequence.
+  """
+  @spec cursor_shape(:block | :underline | :bar | :default) :: binary
+  def cursor_shape(:default), do: "\e[0 q"
+  def cursor_shape(:block), do: "\e[2 q"
+  def cursor_shape(:underline), do: "\e[4 q"
+  def cursor_shape(:bar), do: "\e[6 q"
+
+  @doc """
+  OSC 2 sequence that sets the terminal window title.
+
+  BEL-terminated (`\\a`). Unsupported terminals ignore OSC 2.
+  """
+  @spec window_title(binary) :: binary
+  def window_title(title) when is_binary(title) do
+    "\e]2;" <> sanitize_title(title) <> "\a"
+  end
 
   @doc "Resets all character attributes."
   @spec reset() :: binary
@@ -48,6 +73,17 @@ defmodule Terra.Terminal.ANSI do
   def mouse_tracking(false), do: "\e[?1006l\e[?1000l"
 
   @doc """
+  Pushes (`true`) or pops (`false`) the Kitty keyboard protocol.
+
+  Enable uses progressive enhancement flag `1` (disambiguate escape codes):
+  `CSI > 1 u`. Disable pops with `CSI < u`. Opt-in only — Terra does not enable
+  this unless `:kitty_keyboard` is set on enter.
+  """
+  @spec kitty_keyboard(boolean) :: binary
+  def kitty_keyboard(true), do: "\e[>1u"
+  def kitty_keyboard(false), do: "\e[<u"
+
+  @doc """
   OSC 52 sequence that asks the terminal to set the clipboard to `text`.
 
   The payload is base64-encoded. Many terminals require the sequence to reach
@@ -57,5 +93,11 @@ defmodule Terra.Terminal.ANSI do
   @spec clipboard_copy(binary) :: binary
   def clipboard_copy(text) when is_binary(text) do
     "\e]52;c;" <> Base.encode64(text) <> "\a"
+  end
+
+  defp sanitize_title(title) do
+    title
+    |> String.replace(<<0x1B>>, "")
+    |> String.replace(<<0x07>>, "")
   end
 end

@@ -427,4 +427,28 @@ defmodule Terra.InputTest do
       end
     end
   end
+
+  describe "parse/2 Kitty CSI-u progressive reports" do
+    test "unmodified keys" do
+      assert {[{:char, "a"}], ""} = Parser.parse("\e[97u")
+      assert {[:enter], ""} = Parser.parse("\e[13u")
+      assert {[:tab], ""} = Parser.parse("\e[9u")
+      assert {[:esc], ""} = Parser.parse("\e[27u")
+      assert {[:backspace], ""} = Parser.parse("\e[127u")
+    end
+
+    test "modified keys including ctrl" do
+      assert {[{:shift, :enter}], ""} = Parser.parse("\e[13;2u")
+      assert {[{:alt, {:char, "1"}}], ""} = Parser.parse("\e[49;3u")
+      assert {[{:ctrl, :a}], ""} = Parser.parse("\e[97;5u")
+      assert {[{:ctrl, :z}], ""} = Parser.parse("\e[122;5u")
+    end
+
+    test "legacy CSI paths still work" do
+      assert {[:up], ""} = Parser.parse("\e[A")
+      assert {[:down], ""} = Parser.parse("\e[B")
+      assert {[{:shift, :tab}], ""} = Parser.parse("\e[Z")
+      assert {[{:mouse, :click, :left, 9, 4}], ""} = Parser.parse("\e[<0;5;10M")
+    end
+  end
 end

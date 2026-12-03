@@ -28,6 +28,8 @@ defmodule Terra.Runtime do
   | `:app` | `[]` | options passed to `init/1` |
   | `:terminal` | `true` | take the terminal (raw mode, alt screen). `false` is headless |
   | `:terminal_backend` | `Terra.Terminal.TTY` | terminal backend, injectable for tests |
+  | `:screen` | `:alt` | `:alt` uses the alternate screen; `:inline` skips it so quit leaves scrollback |
+  | `:kitty_keyboard` | `false` | when `true`, enable Kitty keyboard protocol on enter / disable on exit |
   | `:read` | value of `:terminal` | start the stdin reader |
   | `:input_backend` | `Terra.Input.TTY` | input backend, injectable for tests |
   | `:width`, `:height` | terminal size, else 80x24 | render size |
@@ -69,6 +71,8 @@ defmodule Terra.Runtime do
             entered?: false,
             terminal?: false,
             terminal_backend: nil,
+            screen: :alt,
+            kitty_keyboard?: false,
             input: nil,
             width: 80,
             height: 24,
@@ -81,6 +85,7 @@ defmodule Terra.Runtime do
             coalesce_dirty?: false,
             paint_count: 0,
             resize?: false,
+            external?: false,
             theme: nil,
             capabilities: nil,
             prev_grid: nil,
@@ -217,6 +222,8 @@ defmodule Terra.Runtime do
       owner: Keyword.get(opts, :owner, self()),
       terminal?: terminal?,
       terminal_backend: Keyword.get(opts, :terminal_backend, Terminal.TTY),
+      screen: screen_opt(opts),
+      kitty_keyboard?: Keyword.get(opts, :kitty_keyboard, false) == true,
       theme: Keyword.get(opts, :theme),
       capabilities: capabilities_opt(opts, terminal?),
       width: Keyword.get(opts, :width, 80),
@@ -280,6 +287,14 @@ defmodule Terra.Runtime do
   def handle_call(:state, _from, state), do: {:reply, state.app_state, state}
   def handle_call(:paint_count, _from, state), do: {:reply, state.paint_count, state}
 
+  def handle_call(:external_begin, _from, %__MODULE__{external?: true} = state) do
+    {:reply, {:error, :busy}, state}
+  end
+
+  def handle_call(:external_begin, _from, state) do
+    {:reply, :ok, %{state | external?: true}}
+  end
+
   @impl true
   def handle_cast({:event, event}, state), do: handle_delivery(state, [event])
   def handle_cast({:app_msg, msg}, state), do: continue_update(state, msg)
@@ -325,6 +340,31 @@ defmodule Terra.Runtime do
 
   def handle_info({:terra_command, pid, msg, result}, state) do
     state = %{state | commands: List.delete(state.commands, pid)}
+
+    case continue_update(state, {msg, result}) do
+      {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
+      other -> other
+    end
+  end
+
+  # :busy means this caller never claimed the TTY — do not clear an in-flight session.
+  def handle_info({:terra_external, pid, msg, {:error, :busy}}, state) do
+    state = %{state | commands: List.delete(state.commands, pid)}
+
+    case continue_update(state, {msg, {:error, :busy}}) do
+      {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
+      other -> other
+    end
+  end
+
+  def handle_info({:terra_external, pid, msg, result}, state) do
+    state = %{
+      state
+      | commands: List.delete(state.commands, pid),
+        external?: false,
+        # Alt screen / modes were rebuilt; force a full repaint on the next paint.
+        prev_grid: nil
+    }
 
     case continue_update(state, {msg, result}) do
       {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
@@ -515,7 +555,12 @@ defmodule Terra.Runtime do
   defp enter(%__MODULE__{terminal?: false} = state), do: {:ok, state}
 
   defp enter(state) do
-    case Terminal.enter(backend: state.terminal_backend, owner: self()) do
+    case Terminal.enter(
+           backend: state.terminal_backend,
+           owner: self(),
+           screen: state.screen,
+           kitty_keyboard: state.kitty_keyboard?
+         ) do
       {:ok, info} ->
         {:ok, %{state | entered?: true, width: elem(info.size, 0), height: elem(info.size, 1)}}
 
@@ -669,6 +714,8 @@ defmodule Terra.Runtime do
     end
   end
 
+  defp paint(%__MODULE__{external?: true} = state, _view), do: state
+
   defp paint(%__MODULE__{terminal?: false} = state, view) do
     grid = grid(state, view)
 
@@ -730,6 +777,14 @@ defmodule Terra.Runtime do
     end
   end
 
+  defp screen_opt(opts) do
+    case Keyword.get(opts, :screen, :alt) do
+      :inline -> :inline
+      "inline" -> :inline
+      _other -> :alt
+    end
+  end
+
   defp grid(state, view) do
     Renderer.render(view,
       width: state.width,
@@ -768,6 +823,17 @@ defmodule Terra.Runtime do
 
   defp schedule_one(state, {:task, fun, _msg} = command) when is_function(fun, 0) do
     %{state | commands: [Terra.Command.run(command, self()) | state.commands]}
+  end
+
+  defp schedule_one(state, {:exec, cmd, msg})
+       when is_binary(cmd) or (is_tuple(cmd) and tuple_size(cmd) == 2) do
+    pid = Terra.Command.start_exec(cmd, msg, self(), state.input)
+    %{state | commands: [pid | state.commands]}
+  end
+
+  defp schedule_one(state, {:suspend, msg}) do
+    pid = Terra.Command.start_suspend(msg, self(), state.input)
+    %{state | commands: [pid | state.commands]}
   end
 
   defp schedule_one(state, {:stream, cmd, msg}) when is_binary(cmd) do
@@ -864,6 +930,19 @@ defmodule Terra.Runtime do
   defp schedule_with_token(state, {:port, _cmd, _msg} = command) do
     pid = Terra.Command.run(command, self())
     {%{state | commands: [pid | state.commands]}, {:cmd, pid}}
+  end
+
+  defp schedule_with_token(state, {:exec, cmd, msg})
+       when is_binary(cmd) or (is_tuple(cmd) and tuple_size(cmd) == 2) do
+    pid = Terra.Command.start_exec(cmd, msg, self(), state.input)
+    state = %{state | commands: [pid | state.commands]}
+    {state, {:cmd, pid}}
+  end
+
+  defp schedule_with_token(state, {:suspend, msg}) do
+    pid = Terra.Command.start_suspend(msg, self(), state.input)
+    state = %{state | commands: [pid | state.commands]}
+    {state, {:cmd, pid}}
   end
 
   defp schedule_with_token(state, {:task, fun, _msg} = command) when is_function(fun, 0) do

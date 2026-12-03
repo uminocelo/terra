@@ -2,8 +2,9 @@ defmodule Terra.Terminal.Owner do
   @moduledoc """
   Process that owns the terminal for the lifetime of an application.
 
-  It enters raw mode, the alternate screen, bracketed paste, and SGR mouse
-  tracking on `enter/1`, and it restores on every path it can observe:
+  It enters raw mode, optional alternate screen, bracketed paste, SGR mouse
+  tracking, and optional Kitty keyboard protocol on `enter/1`, and it restores
+  on every path it can observe:
 
   - an explicit `exit/0`
   - the death of the process that started it (monitored)
@@ -12,6 +13,18 @@ defmodule Terra.Terminal.Owner do
 
   Restore is idempotent: the escape sequence and the tty flags are only written
   while the terminal is actually held.
+
+  ## Inline screen
+
+  Pass `screen: :inline` to skip the alternate screen buffer so quit leaves
+  scrollback visible. Default remains `screen: :alt`.
+
+  ## External programs
+
+  `leave_for_external/0` tears modes down and returns to cooked input without
+  stopping the owner; `resume_after_external/0` re-enters. Used by
+  `{:exec, …}` / `{:suspend, …}` so `$EDITOR` round-trips restore cleanly.
+  A second leave while already external returns `{:error, :busy}`.
   """
 
   use GenServer
@@ -25,17 +38,24 @@ defmodule Terra.Terminal.Owner do
             owner: nil,
             monitor: nil,
             entered?: false,
+            external?: false,
             raw?: false,
             terminal?: false,
             isig?: false,
             encoding: nil,
+            screen: :alt,
+            kitty_keyboard?: false,
             size: {80, 24}
 
   @type info :: %{
           size: {pos_integer, pos_integer},
           raw?: boolean,
           terminal?: boolean,
-          entered?: boolean
+          entered?: boolean,
+          screen: :alt | :inline,
+          kitty_keyboard?: boolean,
+          external?: boolean,
+          real_tty?: boolean
         }
 
   @spec start(keyword) :: GenServer.on_start()
@@ -87,6 +107,29 @@ defmodule Terra.Terminal.Owner do
     exit()
   end
 
+  @doc """
+  Leaves raw mode and terminal modes so an external program can use the TTY.
+
+  Keeps the owner alive. Call `resume_after_external/0` when the program exits.
+  Returns `{:error, :busy}` when already lent out.
+  """
+  @spec leave_for_external() :: :ok | {:error, term}
+  def leave_for_external do
+    case whereis() do
+      nil -> {:error, :not_running}
+      pid -> call_or(:leave_for_external, pid, {:error, :not_running})
+    end
+  end
+
+  @doc "Re-enters raw mode and terminal modes after `leave_for_external/0`."
+  @spec resume_after_external() :: :ok | {:error, term}
+  def resume_after_external do
+    case whereis() do
+      nil -> {:error, :not_running}
+      pid -> call_or(:resume_after_external, pid, {:error, :not_running})
+    end
+  end
+
   @spec write(iodata) :: :ok | {:error, term}
   def write(data) do
     case whereis() do
@@ -133,13 +176,32 @@ defmodule Terra.Terminal.Owner do
     {:reply, {:ok, info(state)}, state}
   end
 
-  def handle_call({:enter, _opts}, _from, state) do
-    state = do_enter(state)
+  def handle_call({:enter, opts}, _from, state) do
+    state =
+      state
+      |> Map.put(:screen, screen_opt(opts))
+      |> Map.put(:kitty_keyboard?, kitty_opt(opts))
+      |> do_enter()
+
     {:reply, {:ok, info(state)}, state}
   end
 
   def handle_call(:exit, _from, state) do
     {:stop, :normal, :ok, do_restore(state)}
+  end
+
+  def handle_call(:leave_for_external, _from, state) do
+    case do_leave_external(state) do
+      {:ok, state} -> {:reply, :ok, state}
+      {:error, reason, state} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call(:resume_after_external, _from, state) do
+    case do_resume_external(state) do
+      {:ok, state} -> {:reply, :ok, state}
+      {:error, reason, state} -> {:reply, {:error, reason}, state}
+    end
   end
 
   def handle_call({:write, data}, _from, state) do
@@ -176,7 +238,7 @@ defmodule Terra.Terminal.Owner do
     backend = state.backend
     terminal? = backend.terminal?()
     raw? = terminal? and backend.enter_raw() == :ok
-    state = %{state | terminal?: terminal?, raw?: raw?}
+    state = %{state | terminal?: terminal?, raw?: raw?, external?: false}
 
     state =
       if raw? do
@@ -188,34 +250,21 @@ defmodule Terra.Terminal.Owner do
         state
       end
 
-    backend.write(
-      ANSI.alt_screen(true) <>
-        ANSI.cursor(:hide) <>
-        ANSI.bracketed_paste(true) <>
-        ANSI.mouse_tracking(true)
-    )
+    backend.write(enter_bytes(state))
 
     %{state | entered?: true, size: query_size(backend)}
   end
 
-  defp do_restore(%__MODULE__{entered?: false} = state), do: state
+  defp do_leave_external(%__MODULE__{entered?: false} = state),
+    do: {:error, :not_entered, state}
 
-  defp do_restore(state) do
+  defp do_leave_external(%__MODULE__{external?: true} = state),
+    do: {:error, :busy, state}
+
+  defp do_leave_external(state) do
     backend = state.backend
 
-    # Restore is best effort: it runs from terminate/2 and during shutdown, so a
-    # backend that is already gone must not turn cleanup into a crash.
-    safe(fn ->
-      # Tear down mouse/paste before leaving the alt screen so a truncated
-      # restore cannot leave tracking enabled on the primary screen.
-      backend.write(
-        ANSI.reset() <>
-          ANSI.mouse_tracking(false) <>
-          ANSI.bracketed_paste(false) <>
-          ANSI.cursor(:show) <>
-          ANSI.alt_screen(false)
-      )
-    end)
+    safe(fn -> backend.write(leave_mode_bytes(state)) end)
 
     if state.isig?, do: safe(fn -> backend.set_isig(:on) end)
 
@@ -224,8 +273,103 @@ defmodule Terra.Terminal.Owner do
       safe(fn -> backend.leave_raw() end)
     end
 
-    %{state | entered?: false, raw?: false, isig?: false}
+    {:ok, %{state | external?: true, raw?: false, isig?: false}}
   end
+
+  defp do_resume_external(%__MODULE__{entered?: false} = state),
+    do: {:error, :not_entered, state}
+
+  defp do_resume_external(%__MODULE__{external?: false} = state), do: {:ok, state}
+
+  defp do_resume_external(state) do
+    backend = state.backend
+    terminal? = backend.terminal?()
+    raw? = terminal? and backend.enter_raw() == :ok
+
+    state = %{state | terminal?: terminal?, raw?: raw?}
+
+    state =
+      if raw? do
+        encoding = backend.encoding()
+        backend.set_encoding(:latin1)
+
+        %{state | encoding: encoding, isig?: backend.set_isig(:off) == :ok}
+      else
+        %{state | encoding: nil, isig?: false}
+      end
+
+    backend.write(enter_bytes(state))
+
+    {:ok, %{state | external?: false, size: query_size(backend)}}
+  end
+
+  defp do_restore(%__MODULE__{entered?: false} = state), do: state
+
+  defp do_restore(%__MODULE__{external?: true} = state) do
+    # Modes already torn down for an external program; finish cooked/ISIG only.
+    backend = state.backend
+    if state.isig?, do: safe(fn -> backend.set_isig(:on) end)
+
+    if state.raw? do
+      safe(fn -> backend.set_encoding(state.encoding || :unicode) end)
+      safe(fn -> backend.leave_raw() end)
+    end
+
+    %{state | entered?: false, external?: false, raw?: false, isig?: false}
+  end
+
+  defp do_restore(state) do
+    backend = state.backend
+
+    # Restore is best effort: it runs from terminate/2 and during shutdown, so a
+    # backend that is already gone must not turn cleanup into a crash.
+    safe(fn -> backend.write(leave_mode_bytes(state)) end)
+
+    if state.isig?, do: safe(fn -> backend.set_isig(:on) end)
+
+    if state.raw? do
+      safe(fn -> backend.set_encoding(state.encoding || :unicode) end)
+      safe(fn -> backend.leave_raw() end)
+    end
+
+    %{state | entered?: false, external?: false, raw?: false, isig?: false}
+  end
+
+  defp enter_bytes(state) do
+    alt = if state.screen == :alt, do: ANSI.alt_screen(true), else: ""
+    kitty = if state.kitty_keyboard?, do: ANSI.kitty_keyboard(true), else: ""
+
+    alt <>
+      ANSI.cursor(:hide) <>
+      ANSI.bracketed_paste(true) <>
+      ANSI.mouse_tracking(true) <>
+      kitty
+  end
+
+  defp leave_mode_bytes(state) do
+    kitty = if state.kitty_keyboard?, do: ANSI.kitty_keyboard(false), else: ""
+    alt = if state.screen == :alt, do: ANSI.alt_screen(false), else: ""
+
+    # Tear down mouse/paste/kitty before leaving the alt screen so a truncated
+    # restore cannot leave tracking enabled on the primary screen.
+    ANSI.reset() <>
+      ANSI.mouse_tracking(false) <>
+      ANSI.bracketed_paste(false) <>
+      kitty <>
+      ANSI.cursor_shape(:default) <>
+      ANSI.cursor(:show) <>
+      alt
+  end
+
+  defp screen_opt(opts) do
+    case Keyword.get(opts, :screen, :alt) do
+      :inline -> :inline
+      "inline" -> :inline
+      _other -> :alt
+    end
+  end
+
+  defp kitty_opt(opts), do: Keyword.get(opts, :kitty_keyboard, false) == true
 
   defp safe(fun) do
     fun.()
@@ -247,7 +391,11 @@ defmodule Terra.Terminal.Owner do
       size: state.size,
       raw?: state.raw?,
       terminal?: state.terminal?,
-      entered?: state.entered?
+      entered?: state.entered?,
+      screen: state.screen,
+      kitty_keyboard?: state.kitty_keyboard?,
+      external?: state.external?,
+      real_tty?: state.backend == Terra.Terminal.TTY and state.terminal?
     }
   end
 end

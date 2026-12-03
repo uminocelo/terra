@@ -9,25 +9,39 @@ defmodule Terra.Markdown do
   - paragraphs with inline `**bold**`, `*italic*`, and `` `code` ``
   - unordered lists (`-` / `*`)
   - block quotes (`>`)
-  - fenced code blocks (` ``` `)
+  - fenced code blocks (` ``` `) with optional syntax highlighting
 
-  Links and images are rendered as their visible text. Syntax highlighting is
-  out of scope (see NEW_FEATURES 5.3).
+  Links and images are rendered as their visible text.
+
+  ## Syntax highlighting
+
+  Fenced blocks for `elixir` / `ex` / `exs`, `json`, and `text` get distinct
+  token styles via `Terra.Markdown.Highlight`. Unknown languages stay a plain
+  green code block. Pass `lexer: fun/2` to `to_view/2` for a custom highlighter
+  (`fun.(lang, code)` → `[{text, style}]`).
 
       Terra.Markdown.to_view("# Hi\\n\\nHello **world**")
       #=> vstack of styled text rows
   """
 
+  alias Terra.Markdown.Highlight
   alias Terra.View
 
-  @doc "Renders Markdown `source` as a vertical stack of view rows."
+  @doc """
+  Renders Markdown `source` as a vertical stack of view rows.
+
+  Options:
+
+  - `:gap` — vertical gap between blocks (default `0`)
+  - `:lexer` — `(lang, code) -> [{binary, keyword}]` highlighter callback
+  """
   @spec to_view(binary, keyword) :: View.t()
   def to_view(source, opts \\ []) when is_binary(source) do
     gap = Keyword.get(opts, :gap, 0)
 
     source
     |> parse_blocks()
-    |> Enum.map(&block_to_view/1)
+    |> Enum.map(&block_to_view(&1, opts))
     |> View.vstack(gap: gap)
   end
 
@@ -155,7 +169,7 @@ defmodule Terra.Markdown do
   defp heading_line?(line), do: String.match?(line, ~r/^\#{1,6}\s+/)
   defp quote_line?(line), do: String.starts_with?(String.trim_leading(line), ">")
 
-  defp block_to_view(%{type: :heading, level: level, text: text}) do
+  defp block_to_view(%{type: :heading, level: level, text: text}, _opts) do
     style =
       case level do
         1 -> [bold: true, fg: :accent]
@@ -166,11 +180,11 @@ defmodule Terra.Markdown do
     View.text(text, style)
   end
 
-  defp block_to_view(%{type: :paragraph, text: text}) do
+  defp block_to_view(%{type: :paragraph, text: text}, _opts) do
     View.text(inline_spans(text), wrap: :word)
   end
 
-  defp block_to_view(%{type: :list, items: items}) do
+  defp block_to_view(%{type: :list, items: items}, _opts) do
     items
     |> Enum.map(fn item ->
       View.text([{"• ", []}] ++ inline_spans(item), wrap: :word)
@@ -178,7 +192,7 @@ defmodule Terra.Markdown do
     |> View.vstack()
   end
 
-  defp block_to_view(%{type: :quote, text: text}) do
+  defp block_to_view(%{type: :quote, text: text}, _opts) do
     text
     |> String.split("\n")
     |> Enum.map(fn line ->
@@ -187,13 +201,53 @@ defmodule Terra.Markdown do
     |> View.vstack()
   end
 
-  defp block_to_view(%{type: :code, text: text}) do
+  defp block_to_view(%{type: :code, lang: lang, text: text}, opts) do
     text
-    |> String.split("\n")
-    |> Enum.map(fn line -> View.text(line, fg: :green) end)
+    |> then(&Highlight.tokens(lang, &1, opts))
+    |> spans_to_lines()
+    |> Enum.map(fn
+      [] -> View.text("", fg: :green)
+      line_spans -> View.text(line_spans)
+    end)
     |> View.vstack()
     |> then(&View.box(&1, border: :rounded, padding: 0))
   end
+
+  defp spans_to_lines(spans) do
+    {lines, current} =
+      Enum.reduce(spans, {[], []}, fn {text, style}, {lines, current} ->
+        parts = String.split(text, "\n")
+
+        case parts do
+          [only] ->
+            {lines, append_span(current, only, style)}
+
+          [first | rest] ->
+            completed = [append_span(current, first, style) | lines]
+            {more, last} = split_tail_lines(rest, style)
+            {more ++ completed, last}
+        end
+      end)
+
+    Enum.reverse([current | lines])
+  end
+
+  defp split_tail_lines([], _style), do: {[], []}
+
+  defp split_tail_lines(parts, style) do
+    {last, middles} = List.pop_at(parts, -1)
+
+    more =
+      Enum.map(middles, fn part ->
+        if part == "", do: [], else: [{part, style}]
+      end)
+
+    last_spans = if last == "", do: [], else: [{last, style}]
+    {Enum.reverse(more), last_spans}
+  end
+
+  defp append_span(current, "", _style), do: current
+  defp append_span(current, text, style), do: current ++ [{text, style}]
 
   defp inline_spans(text) when is_binary(text) do
     do_inline(text, [])

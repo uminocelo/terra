@@ -36,6 +36,14 @@ defmodule Terra.Input.Parser do
   nav keys use `CSI 1 ; mod A` (and tilde forms with `; mod`). Alt+digit and
   other printable keys use ESC+byte, Kitty CSI-u, or `27;mod;code~`.
 
+  ## Kitty keyboard protocol
+
+  When the terminal has Kitty progressive enhancement enabled (`kitty_keyboard:
+  true` on enter), unmodified keys may also arrive as CSI-u (`ESC [ code u`),
+  e.g. `ESC [ 97 u` → `{:char, "a"}`, `ESC [ 13 u` → `:enter`. Ctrl-modified
+  letters use modifier `5` (`ESC [ 97 ; 5 u` → `{:ctrl, :a}`). Legacy CSI paths
+  keep working when Kitty is off; the parser accepts CSI-u either way.
+
   SGR mouse (`ESC [ < btn ; col ; row M` press / `m` release): click and wheel
   emit on press only; release is consumed and dropped. Button codes 0/1/2 are
   left/middle/right; 64/65 are wheel up/down (modifier bits masked out).
@@ -275,7 +283,22 @@ defmodule Terra.Input.Parser do
 
   defp decode_csi_u(params) do
     case String.split(params, ";") do
+      [code_s] ->
+        case Integer.parse(code_s) do
+          {code, ""} -> decode_coded_key(code, :none)
+          _other -> :unknown
+        end
+
       [code_s, mod_s] ->
+        with {code, ""} <- Integer.parse(code_s),
+             {mod, ""} <- Integer.parse(mod_s) do
+          decode_coded_key(code, modifier_kind(mod))
+        else
+          _other -> :unknown
+        end
+
+      [code_s, mod_s | _rest] ->
+        # Kitty may append event-type fields; use code + modifiers only.
         with {code, ""} <- Integer.parse(code_s),
              {mod, ""} <- Integer.parse(mod_s) do
           decode_coded_key(code, modifier_kind(mod))
@@ -359,7 +382,18 @@ defmodule Terra.Input.Parser do
   # Kitty / xterm: modifier value is 1 + bitfield (2=Shift, 3=Alt, 5=Ctrl, …).
   defp modifier_kind(2), do: :shift
   defp modifier_kind(3), do: :alt
+  defp modifier_kind(5), do: :ctrl
   defp modifier_kind(_other), do: :unknown
+
+  defp decode_coded_key(13, :none), do: :enter
+  defp decode_coded_key(9, :none), do: :tab
+  defp decode_coded_key(27, :none), do: :esc
+  defp decode_coded_key(127, :none), do: :backspace
+  defp decode_coded_key(8, :none), do: :backspace
+
+  defp decode_coded_key(code, :none) when code >= @space and code <= ?~ do
+    {:char, <<code::utf8>>}
+  end
 
   defp decode_coded_key(13, :shift), do: {:shift, :enter}
   defp decode_coded_key(13, :alt), do: {:alt, :enter}
@@ -371,6 +405,14 @@ defmodule Terra.Input.Parser do
 
   defp decode_coded_key(code, :alt) when code >= @space and code <= ?~ do
     {:alt, {:char, <<code::utf8>>}}
+  end
+
+  defp decode_coded_key(code, :ctrl) when code >= ?a and code <= ?z do
+    {:ctrl, String.to_atom(<<code>>)}
+  end
+
+  defp decode_coded_key(code, :ctrl) when code >= ?A and code <= ?Z do
+    {:ctrl, String.to_atom(<<code + 32>>)}
   end
 
   defp decode_coded_key(_code, _kind), do: :unknown
