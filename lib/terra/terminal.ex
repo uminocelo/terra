@@ -98,7 +98,8 @@ defmodule Terra.Terminal do
   @doc """
   Temporarily restores cooked mode so an external program can use the TTY.
 
-  See `Terra.Terminal.Owner.leave_for_external/0`.
+  Returns `{:error, :busy}` when the TTY is already lent out. See
+  `Terra.Terminal.Owner.leave_for_external/0`.
   """
   @spec leave_for_external() :: :ok | {:error, term}
   def leave_for_external, do: Owner.leave_for_external()

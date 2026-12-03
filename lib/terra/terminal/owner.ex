@@ -24,6 +24,7 @@ defmodule Terra.Terminal.Owner do
   `leave_for_external/0` tears modes down and returns to cooked input without
   stopping the owner; `resume_after_external/0` re-enters. Used by
   `{:exec, …}` / `{:suspend, …}` so `$EDITOR` round-trips restore cleanly.
+  A second leave while already external returns `{:error, :busy}`.
   """
 
   use GenServer
@@ -110,7 +111,7 @@ defmodule Terra.Terminal.Owner do
   Leaves raw mode and terminal modes so an external program can use the TTY.
 
   Keeps the owner alive. Call `resume_after_external/0` when the program exits.
-  Idempotent while already suspended for external use.
+  Returns `{:error, :busy}` when already lent out.
   """
   @spec leave_for_external() :: :ok | {:error, term}
   def leave_for_external do
@@ -257,7 +258,8 @@ defmodule Terra.Terminal.Owner do
   defp do_leave_external(%__MODULE__{entered?: false} = state),
     do: {:error, :not_entered, state}
 
-  defp do_leave_external(%__MODULE__{external?: true} = state), do: {:ok, state}
+  defp do_leave_external(%__MODULE__{external?: true} = state),
+    do: {:error, :busy, state}
 
   defp do_leave_external(state) do
     backend = state.backend

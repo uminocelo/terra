@@ -28,14 +28,20 @@ defmodule Terra.Command do
       nested sequences flatten; a nested batch waits for all of its children.
     * `{:task, fun, msg}`: runs a 0-arity function off the view path; delivers
       `{msg, {:ok, value}}` or `{msg, {:error, reason}}` (raise / throw / exit).
-    * `{:exec, cmd, msg}`: temporarily leaves the TUI, runs an external program,
-      then restores. `cmd` is a shell string or `{executable, [arg]}`. Delivers
-      `{msg, {:ok, {lines, status}}}` or `{msg, {:error, reason}}`. Use
-      `editor/2` to build a `$VISUAL`/`$EDITOR` command.
+    * `{:exec, cmd, msg}`: temporarily leaves the TUI, runs an external program
+      on the inherited TTY (`Port` with `:nouse_stdio`, same approach as
+      `Terra.Terminal.TTY`), then restores. `cmd` is a shell string or
+      `{executable, [arg]}`. Delivers `{msg, {:ok, {lines, status}}}` or
+      `{msg, {:error, reason}}`. `lines` is usually `[]` — stdout is not
+      captured because the child owns the TTY (editors need that). Status is
+      what matters. Use `editor/2` to build a `$VISUAL`/`$EDITOR` command.
+      Overlapping exec/suspend while the TTY is already lent out delivers
+      `{msg, {:error, :busy}}`.
     * `{:suspend, msg}`: leaves the TUI and, on Unix with a real TTY, stops the
       OS process with `SIGTSTP` until `SIGCONT`; then restores and delivers
-      `{msg, :ok}` or `{msg, {:error, reason}}`. Headless / capture backends
-      round-trip leave+resume without signaling.
+      `{msg, :ok}` or `{msg, {:error, reason}}` (`:suspend_failed` when the
+      signal path fails on a claimed real TTY). Headless / capture backends
+      round-trip leave+resume without signaling and deliver `:ok`.
 
   ## Ctrl+Z / suspend
 
@@ -124,26 +130,8 @@ defmodule Terra.Command do
   def start_exec(cmd, msg, runtime, input)
       when is_pid(runtime) and (is_nil(input) or is_pid(input)) do
     spawn_link(fn ->
-      if input, do: Terra.Input.pause(input)
-
-      result =
-        try do
-          case Terra.Terminal.leave_for_external() do
-            :ok ->
-              try do
-                run_exec(cmd)
-              after
-                _ = Terra.Terminal.resume_after_external()
-              end
-
-            {:error, reason} ->
-              {:error, reason}
-          end
-        after
-          if input, do: Terra.Input.resume(input)
-        end
-
-      send(runtime, {:terra_command, self(), msg, result})
+      result = run_external(runtime, input, fn -> run_exec(cmd) end)
+      send(runtime, {:terra_external, self(), msg, result})
     end)
   end
 
@@ -152,14 +140,21 @@ defmodule Terra.Command do
   def start_suspend(msg, runtime, input)
       when is_pid(runtime) and (is_nil(input) or is_pid(input)) do
     spawn_link(fn ->
-      if input, do: Terra.Input.pause(input)
+      result = run_external(runtime, input, fn -> do_suspend() end)
+      send(runtime, {:terra_external, self(), msg, result})
+    end)
+  end
 
-      result =
-        try do
+  defp run_external(runtime, input, fun) do
+    if input, do: Terra.Input.pause(input)
+
+    try do
+      case GenServer.call(runtime, :external_begin) do
+        :ok ->
           case Terra.Terminal.leave_for_external() do
             :ok ->
               try do
-                do_suspend()
+                fun.()
               after
                 _ = Terra.Terminal.resume_after_external()
               end
@@ -167,39 +162,62 @@ defmodule Terra.Command do
             {:error, reason} ->
               {:error, reason}
           end
-        after
-          if input, do: Terra.Input.resume(input)
-        end
 
-      send(runtime, {:terra_command, self(), msg, result})
-    end)
+        {:error, :busy} ->
+          {:error, :busy}
+      end
+    after
+      if input, do: Terra.Input.resume(input)
+    end
   end
 
+  # Runs on the inherited TTY so interactive editors work. Stdout is not
+  # captured (`:nouse_stdio`); the result lines list is therefore usually empty.
   defp run_exec(cmd) when is_binary(cmd) do
-    {output, status} = System.cmd("/bin/sh", ["-c", cmd], stderr_to_stdout: true)
-    {:ok, {to_lines_bin(output), status}}
-  rescue
-    error in ErlangError -> {:error, error.original}
-    error -> {:error, error}
+    case System.find_executable("sh") do
+      nil -> {:error, :no_shell}
+      sh -> run_tty_port(sh, ["-c", cmd])
+    end
   end
 
   defp run_exec({exe, args}) when is_binary(exe) and is_list(args) do
-    {output, status} = System.cmd(exe, args, stderr_to_stdout: true)
-    {:ok, {to_lines_bin(output), status}}
+    run_tty_port(exe, args)
+  end
+
+  defp run_tty_port(exe, args) do
+    port =
+      Port.open({:spawn_executable, exe}, [
+        :binary,
+        :exit_status,
+        :nouse_stdio,
+        args: args
+      ])
+
+    receive do
+      {^port, {:exit_status, status}} ->
+        close_exec_port(port)
+        {:ok, {[], status}}
+    end
   rescue
     error in ErlangError -> {:error, error.original}
     error -> {:error, error}
   end
 
-  defp to_lines_bin(output) when is_binary(output) do
-    String.split(output, "\n", trim: true)
+  defp close_exec_port(port) do
+    if Port.info(port) != nil, do: Port.close(port)
+    :ok
+  rescue
+    _error -> :ok
   end
 
   defp do_suspend do
     case Terra.Terminal.info() do
       %{real_tty?: true} ->
-        _ = unix_signal_suspend()
-        :ok
+        if unix_signal_suspend() do
+          :ok
+        else
+          {:error, :suspend_failed}
+        end
 
       _other ->
         # Capture / headless: leave+resume already exercised the restore path.

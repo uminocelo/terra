@@ -85,6 +85,7 @@ defmodule Terra.Runtime do
             coalesce_dirty?: false,
             paint_count: 0,
             resize?: false,
+            external?: false,
             theme: nil,
             capabilities: nil,
             prev_grid: nil,
@@ -286,6 +287,14 @@ defmodule Terra.Runtime do
   def handle_call(:state, _from, state), do: {:reply, state.app_state, state}
   def handle_call(:paint_count, _from, state), do: {:reply, state.paint_count, state}
 
+  def handle_call(:external_begin, _from, %__MODULE__{external?: true} = state) do
+    {:reply, {:error, :busy}, state}
+  end
+
+  def handle_call(:external_begin, _from, state) do
+    {:reply, :ok, %{state | external?: true}}
+  end
+
   @impl true
   def handle_cast({:event, event}, state), do: handle_delivery(state, [event])
   def handle_cast({:app_msg, msg}, state), do: continue_update(state, msg)
@@ -331,6 +340,31 @@ defmodule Terra.Runtime do
 
   def handle_info({:terra_command, pid, msg, result}, state) do
     state = %{state | commands: List.delete(state.commands, pid)}
+
+    case continue_update(state, {msg, result}) do
+      {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
+      other -> other
+    end
+  end
+
+  # :busy means this caller never claimed the TTY — do not clear an in-flight session.
+  def handle_info({:terra_external, pid, msg, {:error, :busy}}, state) do
+    state = %{state | commands: List.delete(state.commands, pid)}
+
+    case continue_update(state, {msg, {:error, :busy}}) do
+      {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
+      other -> other
+    end
+  end
+
+  def handle_info({:terra_external, pid, msg, result}, state) do
+    state = %{
+      state
+      | commands: List.delete(state.commands, pid),
+        external?: false,
+        # Alt screen / modes were rebuilt; force a full repaint on the next paint.
+        prev_grid: nil
+    }
 
     case continue_update(state, {msg, result}) do
       {:noreply, state} -> {:noreply, complete_token(state, {:cmd, pid})}
@@ -679,6 +713,8 @@ defmodule Terra.Runtime do
       {:error, error} -> {:error, error}
     end
   end
+
+  defp paint(%__MODULE__{external?: true} = state, _view), do: state
 
   defp paint(%__MODULE__{terminal?: false} = state, view) do
     grid = grid(state, view)

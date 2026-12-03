@@ -89,10 +89,58 @@ defmodule Terra.ExecSuspendTest.SuspendApp do
   def view(state), do: text("result=#{inspect(state.result)}")
 end
 
+defmodule Terra.ExecSuspendTest.RepaintApp do
+  @moduledoc false
+  use Terra
+
+  def init(_opts), do: {%{label: "before", result: nil}, [{:exec, "true", :done}]}
+
+  def update({:done, result}, state) do
+    {%{state | label: "after", result: result}, [{:tick, 30, :stop}]}
+  end
+
+  def update(:stop, state), do: {:quit, state}
+  def update(_event, state), do: state
+
+  def view(state), do: text(state.label)
+end
+
+defmodule Terra.ExecSuspendTest.BusyApp do
+  @moduledoc false
+  use Terra
+
+  def init(_opts) do
+    {%{first: nil, second: nil},
+     [
+       {:batch,
+        [
+          {:exec, "sleep 0.15", :first},
+          {:exec, "true", :second}
+        ]}
+     ]}
+  end
+
+  def update({:first, result}, state), do: maybe_quit(%{state | first: result})
+  def update({:second, result}, state), do: maybe_quit(%{state | second: result})
+  def update(_event, state), do: state
+
+  defp maybe_quit(%{first: f, second: s} = state) when f != nil and s != nil, do: {:quit, state}
+  defp maybe_quit(state), do: state
+
+  def view(state), do: text("busy=#{inspect(state)}")
+end
+
 defmodule Terra.ExecSuspendTest do
   use ExUnit.Case, async: false
 
-  alias Terra.ExecSuspendTest.{CaptureBackend, ExecApp, SuspendApp}
+  alias Terra.ExecSuspendTest.{
+    BusyApp,
+    CaptureBackend,
+    ExecApp,
+    RepaintApp,
+    SuspendApp
+  }
+
   alias Terra.Terminal.ANSI
   alias Terra.{Command, Runtime, Terminal}
 
@@ -103,7 +151,7 @@ defmodule Terra.ExecSuspendTest do
     :ok
   end
 
-  defp run_live(module, app_opts) do
+  defp run_live(module, app_opts \\ []) do
     Runtime.run(module,
       terminal: true,
       terminal_backend: CaptureBackend,
@@ -113,20 +161,21 @@ defmodule Terra.ExecSuspendTest do
   end
 
   describe "{:exec, cmd, msg}" do
-    test "runs a stub program and restores the terminal" do
-      assert {:ok, state} = run_live(ExecApp, cmd: "printf 'hi\\n'")
-      assert {:ok, {["hi"], 0}} = state.result
+    test "runs a stub on the inherited TTY and restores" do
+      assert {:ok, state} = run_live(ExecApp, cmd: "true")
+      # :nouse_stdio — stdout is not captured; status is the useful result.
+      assert {:ok, {[], 0}} = state.result
 
       output = CaptureBackend.output()
       assert output =~ ANSI.alt_screen(true)
       assert output =~ ANSI.alt_screen(false)
-      # leave then resume then final exit — modes torn down at least once mid-run
       assert output =~ ANSI.cursor(:show)
     end
 
-    test "tuple form with executable args" do
+    test "tuple form uses Port :nouse_stdio (no captured stdout)" do
+      # Behavioral lock vs System.cmd/3: echo would yield {["ok"], 0} if piped.
       assert {:ok, state} = run_live(ExecApp, cmd: {"/bin/echo", ["ok"]})
-      assert {:ok, {["ok"], 0}} = state.result
+      assert state.result == {:ok, {[], 0}}
     end
 
     test "start failure returns error without corrupting restore" do
@@ -146,16 +195,44 @@ defmodule Terra.ExecSuspendTest do
       assert cmd =~ "true"
       assert cmd =~ "/tmp/x"
     end
+
+    test "full-repaints after resume (prev_grid cleared)" do
+      assert {:ok, state} = run_live(RepaintApp)
+      assert state.result == {:ok, {[], 0}}
+      assert state.label == "after"
+
+      output = CaptureBackend.output()
+      clears = length(String.split(output, ANSI.clear())) - 1
+      # Initial paint + post-resume paint after prev_grid nil.
+      assert clears >= 2
+      assert output =~ "after"
+    end
+
+    test "overlapping exec while external delivers :busy" do
+      assert {:ok, state} = run_live(BusyApp)
+      results = MapSet.new([state.first, state.second])
+      assert MapSet.member?(results, {:ok, {[], 0}})
+      assert MapSet.member?(results, {:error, :busy})
+    end
   end
 
   describe "{:suspend, msg}" do
     test "leave/resume round-trip on capture backend delivers :ok" do
-      assert {:ok, state} = run_live(SuspendApp, [])
+      assert {:ok, state} = run_live(SuspendApp)
       assert state.result == :ok
 
       output = CaptureBackend.output()
       assert output =~ ANSI.alt_screen(false)
       assert output =~ ANSI.alt_screen(true)
+    end
+  end
+
+  describe "leave_for_external busy" do
+    test "second leave while external returns :busy" do
+      assert {:ok, _} = Terminal.enter(backend: CaptureBackend)
+      assert :ok = Terminal.leave_for_external()
+      assert {:error, :busy} = Terminal.leave_for_external()
+      assert :ok = Terminal.resume_after_external()
     end
   end
 

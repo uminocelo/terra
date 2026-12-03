@@ -9,12 +9,15 @@
     scrollback visible; default remains `:alt`.
   - `Terra.Terminal.window_title/1` (OSC 2) and `cursor_shape/1` (DECSCUSR);
     unsupported terminals ignore the bytes. Restore resets cursor shape.
-  - `{:exec, cmd, msg}` leaves the TUI, runs a shell string or `{exe, args}`,
-    then restores; `Terra.Command.editor/2` builds a `$VISUAL`/`$EDITOR` exec.
-    Start failures deliver `{:error, reason}` without corrupting the terminal.
+  - `{:exec, cmd, msg}` leaves the TUI, runs a shell string or `{exe, args}` on
+    the inherited TTY (`Port` `:nouse_stdio`), then restores; `lines` is usually
+    `[]` (stdout not captured). `Terra.Command.editor/2` builds a
+    `$VISUAL`/`$EDITOR` exec. Start failures / `:busy` deliver errors without
+    corrupting the terminal; runtime skips paint while external and full-repaints
+    after resume.
   - `{:suspend, msg}` leave/resume round-trip; on a real Unix TTY best-effort
-    `SIGTSTP` / `SIGCONT`. Ctrl+Z arrives as `{:ctrl, :z}` (ISIG off) — map it
-    to suspend/exec in the app.
+    `SIGTSTP` / `SIGCONT` (`{:error, :suspend_failed}` if signaling fails).
+    Ctrl+Z arrives as `{:ctrl, :z}` (ISIG off) — map it to suspend/exec in the app.
   - Opt-in `kitty_keyboard: true` pushes Kitty keyboard protocol on enter and
     pops on exit; parser accepts unmodified CSI-u and Ctrl-modified reports.
   - `Terra.Markdown` syntax highlighting for `elixir` / `json` / `text` fences,

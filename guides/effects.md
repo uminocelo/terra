@@ -33,8 +33,8 @@ def update({:loaded, {:error, reason}}, state), do: %{state | error: inspect(rea
 | `{:batch, [cmd]}` | Starts every child without waiting; nested lists flatten |
 | `{:sequence, [cmd]}` | Starts the next child after the previous completes |
 | `{:task, fun, msg}` | `{msg, {:ok, value}}` or `{msg, {:error, reason}}` (raise/throw/exit) |
-| `{:exec, cmd, msg}` | Leaves the TUI, runs `cmd` (shell string or `{exe, args}`), restores; `{msg, {:ok, {lines, status}}}` or `{msg, {:error, reason}}` |
-| `{:suspend, msg}` | Leaves the TUI, best-effort Unix `SIGTSTP` on a real TTY, restores; `{msg, :ok}` or `{msg, {:error, reason}}` |
+| `{:exec, cmd, msg}` | Leaves the TUI, runs `cmd` on the inherited TTY (`:nouse_stdio`), restores; `{msg, {:ok, {lines, status}}}` (`lines` usually `[]`) or `{msg, {:error, reason}}` (`:busy` if already external) |
+| `{:suspend, msg}` | Leaves the TUI, best-effort Unix `SIGTSTP` on a real TTY, restores; `{msg, :ok}` or `{msg, {:error, reason}}` (`:suspend_failed` / `:busy`) |
 
 A non-zero exit status from a port or stream command is data, not an error: the
 command ran and produced output, and your app decides what that output means. A
@@ -54,7 +54,10 @@ def update({:edited, {:error, reason}}, state), do: %{state | error: reason}
 ```
 
 `leave_for_external` / `resume_after_external` keep the restore contract: a
-failure to start the editor still returns the TTY to Terra's modes.
+failure to start the editor still returns the TTY to Terra's modes. The child
+inherits the VM's TTY (editors work interactively); stdout is not captured, so
+treat `status` as the useful result. After resume the runtime full-repaints
+(`prev_grid` cleared) because the alt screen was rebuilt.
 
 `{:port, …}` is unchanged: one-shot, result only at exit. Use `{:stream, …}` when
 you need tokens or lines while the process is still running; keep the opaque
