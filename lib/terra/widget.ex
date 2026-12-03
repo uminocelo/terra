@@ -124,6 +124,52 @@ defmodule Terra.Widget do
 
   Commands are `{id, label}` or `%{id:, label:}`. Open with `Terra.Key` on
   `{:ctrl, :k}` / `{:char, ":"}`. Choose yields `{:run, id}`.
+
+  ## Toast / badge / paginator / timer
+
+      Terra.Widget.toast("moon joined", level: :info, timeout: 3_000)
+      Terra.Widget.toast_tick(timeout: 3_000, id: :join)
+      Terra.Widget.toast_event(:esc, %{})
+      Terra.Widget.badge("claude", fg: :accent)
+      Terra.Widget.paginator(2, total: 10, mode: :dots)
+      Terra.Widget.timer(65_000, running: true)
+
+  Toast is a compact view for `View.overlay/3`; the parent owns the queue and
+  schedules `toast_tick/1` (`{:tick, ms, {:toast_dismiss, id}}`). `toast_event/2`
+  returns `{:dismiss, id}` (id from the tick, or from state `:id` / `:default`
+  on Escape/Enter).
+
+  ## Tree / sparkline
+
+      Terra.Widget.tree(nodes, expanded: expanded, selected: id)
+      Terra.Widget.tree_event(event, %{nodes: nodes, expanded: expanded, selected: id})
+      Terra.Widget.sparkline([1, 4, 2, 8], width: 12)
+
+  Tree nodes are `%{id:, label:, children:}` or `{id, label, children}`. Parent
+  owns the expanded `MapSet` and selected id. Sparkline maps numbers to a
+  fixed-width bar row (`▁`…`█`); empty and single-point series are safe.
+
+  ## Form controls
+
+      Terra.Widget.checkbox(true, label: "Enable", focused: true)
+      Terra.Widget.radio([{"a", "A"}, {"b", "B"}], selected: 0)
+      Terra.Widget.select(options, selected: 1, open: false)
+      Terra.Widget.form(%{fields: fields, values: values, errors: %{}, focus: :name})
+      Terra.Widget.form_event(event, state)
+      Terra.Widget.form_validate(fields, values)
+
+  Checkbox / radio / select emit OutMsgs; `form_event/2` routes by focused field
+  and validates on submit (`{:submit, values}` or `{:invalid, errors, focus}`).
+  Inside a form, `:select` is an alias of `:radio` (inline options, no open/close);
+  use standalone `select/2` for dropdown UX.
+
+  ## File picker
+
+      Terra.Widget.file_picker(entries, selected: 0, extensions: [".ex"])
+      Terra.Widget.file_picker_event(event, state)
+
+  Entries are `%{name:, type: :file | :dir}` or `{name, type}`. Parent owns cwd
+  and the entry list (tests pass fixtures — no filesystem required).
   """
 
   alias Terra.Key
@@ -137,6 +183,16 @@ defmodule Terra.Widget do
   @empty "░"
   @password_mask "*"
   @status_sep " │ "
+  @spark_bars ~w(▁ ▂ ▃ ▄ ▅ ▆ ▇ █)
+  @toast_levels [:info, :success, :warn, :error]
+  @tree_expanded "▼ "
+  @tree_collapsed "▶ "
+  @tree_leaf "  "
+  @check_on "[x]"
+  @check_off "[ ]"
+  @radio_on "(•)"
+  @radio_off "( )"
+  @dir_marker "/"
 
   @doc """
   Renders a list, highlighting `:selected`.
@@ -984,6 +1040,684 @@ defmodule Terra.Widget do
     end
   end
 
+  @doc """
+  Renders a toast notification suitable for `View.overlay/3`.
+
+  Options:
+
+  - `:level` — `:info` (default), `:success`, `:warn`, or `:error`
+  - `:timeout` — milliseconds until auto-dismiss (default `3000`); documented for
+    parents that schedule `toast_tick/1` — not used by render itself
+  - `:id` — opaque id echoed by `toast_tick/1` (default `:default`)
+  - `:title` — optional title above the message
+
+  Parent owns the visible toast queue. Schedule dismiss with `toast_tick/1`, or
+  handle `{:dismiss, id}` from `toast_event/2` on Escape/Enter.
+  """
+  @spec toast(binary, keyword) :: View.t()
+  def toast(message, opts \\ []) when is_binary(message) and is_list(opts) do
+    level = toast_level(Keyword.get(opts, :level, :info))
+    title = Keyword.get(opts, :title, toast_title(level))
+    style = toast_style(level)
+    body = View.text(message, style)
+
+    content =
+      case title do
+        nil -> body
+        title -> View.vstack([View.text(to_string(title), Keyword.put(style, :bold, true)), body])
+      end
+
+    View.box(content, title: nil, border: :rounded, padding: 1)
+  end
+
+  @doc """
+  Builds the tick command that dismisses a toast after `:timeout` ms.
+
+  Returns `{:tick, timeout, {:toast_dismiss, id}}`. Non-integer or negative
+  `:timeout` values fall back to `3000` so the command never carries `nil`.
+  Include it in the command list when showing a toast; in `update/2`, remove
+  that toast when the message arrives (or via `toast_event/2` → `{:dismiss, id}`).
+  """
+  @spec toast_tick(keyword) :: {:tick, non_neg_integer, {:toast_dismiss, term}}
+  def toast_tick(opts \\ []) when is_list(opts) do
+    timeout = toast_timeout(Keyword.get(opts, :timeout, 3_000))
+    id = Keyword.get(opts, :id, :default)
+    {:tick, timeout, {:toast_dismiss, id}}
+  end
+
+  @doc """
+  Turns a toast dismiss event into `{:dismiss, id}` or `:ignore`.
+
+  Accepts Escape, Enter, or `{:toast_dismiss, id}` (from `toast_tick/1`). For
+  key dismiss, `id` comes from `state[:id]` / keyword `:id` (default `:default`).
+  Tick dismiss preserves the id from the message.
+  """
+  @spec toast_event(term, map | keyword) :: {:dismiss, term} | :ignore
+  def toast_event(event, state \\ %{})
+
+  def toast_event(event, state) when event in [:esc, :enter],
+    do: {:dismiss, toast_state_id(state)}
+
+  def toast_event({:toast_dismiss, id}, _state), do: {:dismiss, id}
+  def toast_event(_event, _state), do: :ignore
+
+  @doc """
+  Renders a compact badge / tag / pill label.
+
+  Options: `:style` (keyword passed to `View.text/2`), or shorthand `:fg`, `:bg`,
+  `:bold`, `:dim`. Default style is `fg: :accent`.
+  """
+  @spec badge(term, keyword) :: View.t()
+  def badge(label, opts \\ []) do
+    text = " #{label} "
+    style = badge_style(opts)
+    View.text(text, style)
+  end
+
+  @doc "Alias for `badge/2`."
+  @spec tag(term, keyword) :: View.t()
+  def tag(label, opts \\ []), do: badge(label, opts)
+
+  @doc "Alias for `badge/2`."
+  @spec pill(term, keyword) :: View.t()
+  def pill(label, opts \\ []), do: badge(label, opts)
+
+  @doc """
+  Renders a page indicator.
+
+  `current` is 0-based or 1-based depending on `:base` (default `1`). Options:
+
+  - `:total` — page count (required; treated as at least 1)
+  - `:mode` — `:fraction` (default, `"3/10"`) or `:dots` (`"• ○ ○"`)
+  - `:base` — `1` (default) or `0` for the displayed current index
+  """
+  @spec paginator(integer, keyword) :: View.t()
+  def paginator(current, opts \\ []) when is_integer(current) and is_list(opts) do
+    total = max(1, Keyword.get(opts, :total, 1) || 1)
+    mode = Keyword.get(opts, :mode, :fraction)
+    base = Keyword.get(opts, :base, 1)
+    index = paginator_index(current, total, base)
+
+    label =
+      case mode do
+        :dots -> paginator_dots(index, total)
+        _fraction -> "#{index + 1}/#{total}"
+      end
+
+    View.text(label)
+  end
+
+  @doc """
+  Turns a paginator key into `{:page, index}` (0-based) or `:ignore`.
+
+  Left / `h` / page-up go previous; right / `l` / page-down go next. Indices are
+  clamped to `0..total-1`.
+  """
+  @spec paginator_event(Terra.event(), non_neg_integer, non_neg_integer) ::
+          {:page, non_neg_integer} | :ignore
+  def paginator_event(event, current, total)
+
+  def paginator_event(_event, _current, total) when total <= 0, do: :ignore
+
+  def paginator_event(event, current, _total)
+      when event in [:left, :page_up, {:char, "h"}] do
+    {:page, max(0, current - 1)}
+  end
+
+  def paginator_event(event, current, total)
+      when event in [:right, :page_down, {:char, "l"}] do
+    {:page, min(total - 1, current + 1)}
+  end
+
+  def paginator_event(_event, _current, _total), do: :ignore
+
+  @doc """
+  Renders a timer / stopwatch from parent-owned elapsed milliseconds.
+
+  Pass the elapsed ms as the first argument, or put `:elapsed_ms` / `:started_at`
+  plus optional `:now` in `opts` (epoch ms; default `System.system_time(:millisecond)`).
+
+  Options: `:running` (default `true` — prefix `▶` / `⏸`), `:format` (`:mmss`
+  default, or `:hms`).
+  """
+  @spec timer(non_neg_integer | keyword, keyword) :: View.t()
+  def timer(ms_or_opts, opts \\ [])
+
+  def timer(elapsed_ms, opts) when is_integer(elapsed_ms) and elapsed_ms >= 0 and is_list(opts) do
+    running = Keyword.get(opts, :running, true)
+    format = Keyword.get(opts, :format, :mmss)
+    prefix = if running, do: "▶ ", else: "⏸ "
+    View.text(prefix <> timer_format(elapsed_ms, format: format))
+  end
+
+  def timer(opts, []) when is_list(opts) do
+    elapsed = timer_elapsed_ms(opts)
+    timer(elapsed, Keyword.drop(opts, [:elapsed_ms, :started_at, :now]))
+  end
+
+  @doc "Alias for `timer/1-2`."
+  @spec stopwatch(non_neg_integer | keyword, keyword) :: View.t()
+  def stopwatch(ms_or_opts, opts \\ []), do: timer(ms_or_opts, opts)
+
+  @doc "Formats elapsed milliseconds as `MM:SS` or `H:MM:SS`."
+  @spec timer_format(non_neg_integer, keyword) :: binary
+  def timer_format(elapsed_ms, opts \\ []) when is_integer(elapsed_ms) and elapsed_ms >= 0 do
+    format = Keyword.get(opts, :format, :mmss)
+    total_secs = div(elapsed_ms, 1000)
+    hours = div(total_secs, 3600)
+    mins = div(rem(total_secs, 3600), 60)
+    secs = rem(total_secs, 60)
+
+    case format do
+      :hms ->
+        "#{hours}:#{pad2(mins)}:#{pad2(secs)}"
+
+      _mmss ->
+        show_mins = hours * 60 + mins
+        "#{pad2(show_mins)}:#{pad2(secs)}"
+    end
+  end
+
+  @doc """
+  Renders a tree of nested nodes with expand/collapse markers.
+
+  Nodes are `%{id:, label:, children:}` maps or `{id, label, children}` /
+  `{id, label}` tuples. Options:
+
+  - `:expanded` — `MapSet` or list of expanded ids (default empty)
+  - `:selected` — id of the highlighted row
+  - `:focused` — highlight style (default true)
+  - `:empty` — message when there are no nodes (default `"No items"`)
+  - `:indent` — spaces per depth level (default 2)
+  """
+  @spec tree([term], keyword) :: View.t()
+  def tree(nodes, opts \\ []) when is_list(nodes) and is_list(opts) do
+    expanded = tree_expanded_set(Keyword.get(opts, :expanded, []))
+    selected = Keyword.get(opts, :selected)
+    focused = Keyword.get(opts, :focused, true)
+    empty = Keyword.get(opts, :empty, "No items")
+    indent = Keyword.get(opts, :indent, 2)
+
+    case flatten_tree(nodes, expanded, 0, indent) do
+      [] ->
+        View.text(empty, dim: true)
+
+      rows ->
+        rows
+        |> Enum.map(fn {id, label, depth, kind} ->
+          marker =
+            case kind do
+              :expanded -> @tree_expanded
+              :collapsed -> @tree_collapsed
+              :leaf -> @tree_leaf
+            end
+
+          pad = String.duplicate(" ", depth)
+          style = row_style(id == selected, focused)
+          View.text(pad <> marker <> label, style)
+        end)
+        |> View.vstack()
+    end
+  end
+
+  @doc """
+  Turns a tree event into a documented value for the parent.
+
+  `state` needs `:nodes`, `:expanded` (`MapSet` or list), and `:selected` (id).
+  Returns:
+
+  - `{:move, id}` for up/down (and `k`/`j`)
+  - `{:toggle, id, expanded}` for left/right/space (and Enter on a branch)
+  - `{:chosen, id}` for Enter on a leaf
+  - `:ignore` otherwise
+
+  Empty trees ignore navigation.
+  """
+  @spec tree_event(Terra.event(), map) ::
+          {:move, term}
+          | {:toggle, term, MapSet.t()}
+          | {:chosen, term}
+          | :ignore
+  def tree_event(event, state) when is_map(state) do
+    nodes = Map.get(state, :nodes, [])
+    expanded = tree_expanded_set(Map.get(state, :expanded, []))
+    selected = Map.get(state, :selected)
+    rows = flatten_tree(nodes, expanded, 0, 0)
+    ids = Enum.map(rows, fn {id, _label, _depth, _kind} -> id end)
+
+    case ids do
+      [] ->
+        :ignore
+
+      ids ->
+        index = tree_selected_index(ids, selected)
+
+        cond do
+          event in [:up, {:char, "k"}] ->
+            {:move, Enum.at(ids, move_index(index, length(ids), :up))}
+
+          event in [:down, {:char, "j"}] ->
+            {:move, Enum.at(ids, move_index(index, length(ids), :down))}
+
+          event in [:left, :right, {:char, " "}] ->
+            tree_toggle(rows, index, expanded)
+
+          event == :enter ->
+            tree_enter(rows, index, expanded)
+
+          true ->
+            :ignore
+        end
+    end
+  end
+
+  @doc """
+  Renders a sparkline (or small bar chart) from a list of numbers.
+
+  Options:
+
+  - `:width` — number of bars (default: length of `values`; longer series are
+    sampled, shorter series keep one bar per value)
+  - `:min` / `:max` — scale bounds (default: data min/max; flat series use a
+    mid-level bar)
+  - `:height` — `1` (default) uses `▁▂▃▄▅▆▇█`; `>1` stacks `█` rows from the bottom
+  - `:style` — passed to each `View.text/2` row
+  """
+  @spec sparkline([number], keyword) :: View.t()
+  def sparkline(values, opts \\ []) when is_list(values) and is_list(opts) do
+    height = max(1, Keyword.get(opts, :height, 1) || 1)
+    style = Keyword.get(opts, :style, [])
+    sampled = spark_sample(values, Keyword.get(opts, :width))
+
+    case sampled do
+      [] ->
+        View.text("", style)
+
+      sampled ->
+        {lo, hi} = spark_bounds(sampled, opts)
+
+        if height == 1 do
+          View.text(spark_row(sampled, lo, hi), style)
+        else
+          sampled
+          |> spark_columns(lo, hi, height)
+          |> Enum.map(&View.text(&1, style))
+          |> View.vstack()
+        end
+    end
+  end
+
+  @doc """
+  Renders a checkbox with optional label.
+
+  Options: `:label` (binary), `:focused` (default true). Checked draws `[x]`,
+  unchecked `[ ]`.
+  """
+  @spec checkbox(boolean, keyword) :: View.t()
+  def checkbox(checked?, opts \\ []) when is_boolean(checked?) and is_list(opts) do
+    label = Keyword.get(opts, :label, "")
+    focused = Keyword.get(opts, :focused, true)
+    mark = if checked?, do: @check_on, else: @check_off
+    text = if label in [nil, ""], do: mark, else: mark <> " " <> to_string(label)
+    style = if focused, do: [reverse: true], else: []
+    View.text(text, style)
+  end
+
+  @doc """
+  Toggles a checkbox on Space or Enter. Returns `{:toggle, new_value}` or `:ignore`.
+  """
+  @spec checkbox_event(Terra.event(), boolean) :: {:toggle, boolean} | :ignore
+  def checkbox_event(event, checked?)
+
+  def checkbox_event(event, checked?) when event in [{:char, " "}, :enter],
+    do: {:toggle, not checked?}
+
+  def checkbox_event(_event, _checked?), do: :ignore
+
+  @doc """
+  Renders a radio group.
+
+  `options` are binaries, `{id, label}`, or maps with `:label`. Options:
+  `:selected` (index, default 0), `:focused` (default true), `:horizontal`
+  (default false — vertical stack).
+  """
+  @spec radio([term], keyword) :: View.t()
+  def radio(options, opts \\ []) when is_list(options) and is_list(opts) do
+    selected = Keyword.get(opts, :selected, 0) || 0
+    focused = Keyword.get(opts, :focused, true)
+    horizontal? = Keyword.get(opts, :horizontal, false)
+
+    children =
+      options
+      |> Enum.with_index()
+      |> Enum.map(fn {option, index} ->
+        mark = if index == selected, do: @radio_on, else: @radio_off
+        label = item_label(option)
+        style = row_style(index == selected and focused, focused)
+        View.text(mark <> " " <> label, style)
+      end)
+
+    if horizontal?, do: View.hstack(children, gap: 1), else: View.vstack(children)
+  end
+
+  @doc """
+  Moves or confirms a radio selection.
+
+  Up/down (and `k`/`j`, left/right) return `{:select, index}`; Enter returns
+  `{:chosen, index}`; anything else `:ignore`.
+  """
+  @spec radio_event(Terra.event(), non_neg_integer, non_neg_integer) ::
+          {:select, non_neg_integer} | {:chosen, non_neg_integer} | :ignore
+  def radio_event(event, selected, count)
+
+  def radio_event(_event, _selected, 0), do: :ignore
+
+  def radio_event(event, selected, count)
+      when event in [:up, :left, {:char, "k"}, {:char, "h"}],
+      do: {:select, move_index(selected, count, :up)}
+
+  def radio_event(event, selected, count)
+      when event in [:down, :right, {:char, "j"}, {:char, "l"}],
+      do: {:select, move_index(selected, count, :down)}
+
+  def radio_event(:enter, selected, _count), do: {:chosen, selected}
+  def radio_event(_event, _selected, _count), do: :ignore
+
+  @doc """
+  Renders a select (dropdown-style) control.
+
+  Options: `:selected` (index), `:open` (default false), `:focused` (default true),
+  `:placeholder` (when options empty), `:height` (open list window).
+  """
+  @spec select([term], keyword) :: View.t()
+  def select(options, opts \\ []) when is_list(options) and is_list(opts) do
+    selected = Keyword.get(opts, :selected, 0) || 0
+    open? = Keyword.get(opts, :open, false)
+    focused = Keyword.get(opts, :focused, true)
+    placeholder = Keyword.get(opts, :placeholder, "(none)")
+    height = Keyword.get(opts, :height)
+
+    current =
+      case options do
+        [] -> placeholder
+        _ -> options |> Enum.at(clamp(selected, max(length(options) - 1, 0))) |> item_label()
+      end
+
+    head_style = if focused, do: [reverse: true], else: []
+    arrow = if open?, do: " ▲", else: " ▼"
+    head = View.text(current <> arrow, head_style)
+
+    if open? and options != [] do
+      View.vstack([
+        head,
+        list(Enum.map(options, &item_label/1),
+          selected: selected,
+          height: height,
+          focused: focused
+        )
+      ])
+    else
+      head
+    end
+  end
+
+  @doc """
+  Turns a select event into a documented value for the parent.
+
+  `state` needs `:options`, `:selected`, and `:open`. Returns:
+
+  - `{:open, true | false}` when toggling the list (Enter/Space when closed, Esc when open)
+  - `{:select, index}` when moving while open
+  - `{:chosen, index, item}` when confirming while open
+  - `:cancel` on Escape while closed
+  - `:ignore` otherwise
+  """
+  @spec select_event(Terra.event(), map) ::
+          {:open, boolean}
+          | {:select, non_neg_integer}
+          | {:chosen, non_neg_integer, term}
+          | :cancel
+          | :ignore
+  def select_event(event, state) when is_map(state) do
+    options = Map.get(state, :options, [])
+    selected = Map.get(state, :selected, 0)
+    open? = Map.get(state, :open, false)
+    count = length(options)
+
+    cond do
+      open? and event in [:up, {:char, "k"}] and count > 0 ->
+        {:select, move_index(selected, count, :up)}
+
+      open? and event in [:down, {:char, "j"}] and count > 0 ->
+        {:select, move_index(selected, count, :down)}
+
+      open? and event == :enter and count > 0 ->
+        index = clamp(selected, count - 1)
+        {:chosen, index, Enum.at(options, index)}
+
+      open? and event == :esc ->
+        {:open, false}
+
+      not open? and event in [:enter, {:char, " "}, :down] ->
+        {:open, true}
+
+      not open? and event == :esc ->
+        :cancel
+
+      true ->
+        :ignore
+    end
+  end
+
+  @doc """
+  Renders a form from field definitions, values, errors, and focus.
+
+  Pass a state map (or keyword) with:
+
+  - `:fields` — list of `%{id:, label:, type:}` where `type` is `:checkbox`,
+    `:radio`, `:select`, or `:input` (default). **`:select` is a radio alias**
+    inside forms (inline options, arrows change the value). Use standalone
+    `select/2` when you need open/close dropdown behaviour.
+  - `:values` — `%{field_id => value}`
+  - `:errors` — `%{field_id => message}`
+  - `:focus` — id of the focused field
+
+  Field opts: `:options` (radio/select), `:required` (boolean), `:validate`
+  (1-arity fun returning `:ok` or `{:error, message}`).
+  """
+  @spec form(map | keyword, keyword) :: View.t()
+  def form(state, opts \\ []) when is_list(opts) do
+    state = form_state(state)
+    fields = Map.get(state, :fields, [])
+    values = Map.get(state, :values, %{})
+    errors = Map.get(state, :errors, %{})
+    focus = Map.get(state, :focus)
+
+    rows =
+      Enum.map(fields, fn field ->
+        id = form_field_id(field)
+        label = form_field_label(field)
+        type = form_field_type(field)
+        focused? = id == focus
+        value = Map.get(values, id)
+        error = Map.get(errors, id)
+
+        control = form_render_control(type, field, value, focused?)
+        error_row = if error, do: [View.text(to_string(error), fg: :red)], else: []
+
+        View.vstack([View.text(label <> ":"), control] ++ error_row)
+      end)
+
+    case rows do
+      [] -> View.text(Keyword.get(opts, :empty, "No fields"), dim: true)
+      rows -> View.vstack(rows, gap: 1)
+    end
+  end
+
+  @doc """
+  Routes a form event by focused field and handles submit/validation.
+
+  `state` matches `form/1` (`:fields`, `:values`, `:errors`, `:focus`). Returns:
+
+  - `{:focus, id}` on Tab / Shift-Tab (and Ctrl-Tab)
+  - `{:change, id, value}` when the focused control changes
+  - `{:submit, values}` when Enter submits a valid form
+  - `{:invalid, errors, focus}` when submit fails (focus is the first error id)
+  - `:ignore` otherwise
+
+  Validation always runs on submit; set field `:validate_on_change` to also
+  re-check a field after `{:change, …}` (parent applies it).
+  """
+  @spec form_event(Terra.event(), map) ::
+          {:focus, term}
+          | {:change, term, term}
+          | {:submit, map}
+          | {:invalid, map, term}
+          | :ignore
+  def form_event(event, state) when is_map(state) do
+    fields = Map.get(state, :fields, [])
+    values = Map.get(state, :values, %{})
+    focus = Map.get(state, :focus)
+    ids = Enum.map(fields, &form_field_id/1)
+
+    cond do
+      fields == [] ->
+        :ignore
+
+      event in [:tab] ->
+        {:focus, form_next_focus(ids, focus, :next)}
+
+      event in [{:ctrl, :tab}, {:shift, :tab}] ->
+        {:focus, form_next_focus(ids, focus, :prev)}
+
+      event == :enter and form_submit_event?(fields, focus) ->
+        form_submit(fields, values)
+
+      true ->
+        form_control_event(event, fields, values, focus)
+    end
+  end
+
+  @doc """
+  Validates `values` against `fields`.
+
+  Returns `{:ok, values}` or `{:error, errors}` where `errors` maps field id to
+  message. Required blank values yield `"required"`; `:validate` funs may return
+  `:ok` or `{:error, message}`.
+  """
+  @spec form_validate([map | keyword], map) :: {:ok, map} | {:error, map}
+  def form_validate(fields, values) when is_list(fields) and is_map(values) do
+    errors =
+      fields
+      |> Enum.reduce(%{}, fn field, acc ->
+        id = form_field_id(field)
+        value = Map.get(values, id)
+
+        case form_field_error(field, value) do
+          nil -> acc
+          message -> Map.put(acc, id, message)
+        end
+      end)
+
+    if errors == %{}, do: {:ok, values}, else: {:error, errors}
+  end
+
+  @doc """
+  Renders a file picker from a parent-owned entry list.
+
+  Entries are `%{name:, type: :file | :dir}`, `{name, type}`, or binaries (files).
+  Options:
+
+  - `:selected` — highlighted index (default 0)
+  - `:extensions` — list of extensions (e.g. `[".ex", ".exs"]`); dirs always show
+  - `:cwd` — optional path label above the list
+  - `:height` / `:focused` / `:empty` — same idea as `list/2`
+  """
+  @spec file_picker([term], keyword) :: View.t()
+  def file_picker(entries, opts \\ []) when is_list(entries) and is_list(opts) do
+    selected = Keyword.get(opts, :selected, 0) || 0
+    height = Keyword.get(opts, :height)
+    focused = Keyword.get(opts, :focused, true)
+    empty = Keyword.get(opts, :empty, "Empty directory")
+    cwd = Keyword.get(opts, :cwd)
+    extensions = Keyword.get(opts, :extensions)
+
+    visible = filter_file_entries(entries, extensions)
+
+    body =
+      case visible do
+        [] ->
+          View.text(empty, dim: true)
+
+        visible ->
+          labels = Enum.map(visible, &file_entry_label/1)
+          list(labels, selected: selected, height: height, focused: focused)
+      end
+
+    case cwd do
+      nil -> body
+      cwd -> View.vstack([View.text(to_string(cwd), dim: true), body])
+    end
+  end
+
+  @doc """
+  Turns a file-picker event into a documented value for the parent.
+
+  `state` needs `:entries`, `:selected`, and optional `:extensions`. Returns:
+
+  - `{:move, index}` for up/down (and `k`/`j`)
+  - `{:enter_dir, entry}` when Enter/right on a directory
+  - `{:select, entry}` when Enter on a file
+  - `:up_dir` on left / backspace / `-`
+  - `:cancel` on Escape
+  - `:ignore` otherwise
+
+  Unit tests should pass fixture entry lists — this helper never touches the FS.
+  """
+  @spec file_picker_event(Terra.event(), map) ::
+          {:move, non_neg_integer}
+          | {:enter_dir, term}
+          | {:select, term}
+          | :up_dir
+          | :cancel
+          | :ignore
+  def file_picker_event(event, state) when is_map(state) do
+    entries = Map.get(state, :entries, [])
+    selected = Map.get(state, :selected, 0)
+    extensions = Map.get(state, :extensions)
+    visible = filter_file_entries(entries, extensions)
+    count = length(visible)
+
+    cond do
+      event in [:left, :backspace, {:char, "-"}] ->
+        :up_dir
+
+      event == :esc ->
+        :cancel
+
+      count == 0 ->
+        :ignore
+
+      event in [:up, {:char, "k"}] ->
+        {:move, move_index(selected, count, :up)}
+
+      event in [:down, {:char, "j"}] ->
+        {:move, move_index(selected, count, :down)}
+
+      event in [:enter, :right] ->
+        index = clamp(selected, count - 1)
+        entry = Enum.at(visible, index)
+
+        case file_entry_type(entry) do
+          :dir -> {:enter_dir, entry}
+          :file -> {:select, entry}
+        end
+
+      true ->
+        :ignore
+    end
+  end
+
   defp row_style(true, true), do: [reverse: true]
   defp row_style(true, false), do: [underline: true]
   defp row_style(false, _focused), do: []
@@ -1447,4 +2181,481 @@ defmodule Terra.Widget do
   defp command_item(%{id: id, label: label}), do: {id, to_string(label)}
   defp command_item(%{id: id}), do: {id, to_string(id)}
   defp command_item(other), do: {other, to_string(other)}
+
+  defp toast_level(level) when level in @toast_levels, do: level
+  defp toast_level(_level), do: :info
+
+  defp toast_title(:info), do: "Info"
+  defp toast_title(:success), do: "OK"
+  defp toast_title(:warn), do: "Warn"
+  defp toast_title(:error), do: "Error"
+
+  defp toast_style(:info), do: [fg: :accent]
+  defp toast_style(:success), do: [fg: :green]
+  defp toast_style(:warn), do: [fg: :yellow]
+  defp toast_style(:error), do: [fg: :red]
+
+  defp toast_timeout(n) when is_integer(n) and n >= 0, do: n
+  defp toast_timeout(_other), do: 3_000
+
+  defp toast_state_id(state) when is_map(state), do: Map.get(state, :id, :default)
+  defp toast_state_id(state) when is_list(state), do: Keyword.get(state, :id, :default)
+  defp toast_state_id(_other), do: :default
+
+  defp badge_style(opts) do
+    case Keyword.get(opts, :style) do
+      style when is_list(style) ->
+        style
+
+      _nil ->
+        opts
+        |> Keyword.take([:fg, :bg, :bold, :dim, :italic, :underline, :reverse])
+        |> case do
+          [] -> [fg: :accent]
+          style -> style
+        end
+    end
+  end
+
+  defp paginator_index(current, total, base) do
+    zero =
+      cond do
+        base == 0 -> current
+        true -> current - 1
+      end
+
+    zero |> max(0) |> min(total - 1)
+  end
+
+  defp paginator_dots(index, total) do
+    0..(total - 1)
+    |> Enum.map(fn i -> if i == index, do: "●", else: "○" end)
+    |> Enum.join(" ")
+  end
+
+  defp timer_elapsed_ms(opts) do
+    cond do
+      Keyword.has_key?(opts, :elapsed_ms) ->
+        max(0, Keyword.get(opts, :elapsed_ms, 0))
+
+      Keyword.has_key?(opts, :started_at) ->
+        started = Keyword.get(opts, :started_at, 0)
+        now = Keyword.get(opts, :now, System.system_time(:millisecond))
+        max(0, now - started)
+
+      true ->
+        0
+    end
+  end
+
+  defp pad2(n) when n < 10, do: "0#{n}"
+  defp pad2(n), do: Integer.to_string(n)
+
+  defp tree_expanded_set(%MapSet{} = set), do: set
+  defp tree_expanded_set(list) when is_list(list), do: MapSet.new(list)
+  defp tree_expanded_set(other), do: MapSet.new(List.wrap(other))
+
+  defp flatten_tree(nodes, expanded, depth, indent) do
+    Enum.flat_map(nodes, fn node ->
+      id = tree_node_id(node)
+      label = tree_node_label(node)
+      children = tree_node_children(node)
+
+      case children do
+        children when is_list(children) and children != [] ->
+          if MapSet.member?(expanded, id) do
+            [
+              {id, label, depth * indent, :expanded}
+              | flatten_tree(children, expanded, depth + 1, indent)
+            ]
+          else
+            [{id, label, depth * indent, :collapsed}]
+          end
+
+        _leaf ->
+          [{id, label, depth * indent, :leaf}]
+      end
+    end)
+  end
+
+  defp tree_node_id(%{id: id}), do: id
+  defp tree_node_id({id, _label}), do: id
+  defp tree_node_id({id, _label, _children}), do: id
+  defp tree_node_id(other), do: other
+
+  defp tree_node_label(%{label: label}), do: to_string(label)
+  defp tree_node_label({_id, label}), do: to_string(label)
+  defp tree_node_label({_id, label, _children}), do: to_string(label)
+  defp tree_node_label(other), do: to_string(other)
+
+  defp tree_node_children(%{children: children}) when is_list(children), do: children
+  defp tree_node_children({_id, _label, children}) when is_list(children), do: children
+  defp tree_node_children(_other), do: []
+
+  defp tree_selected_index(ids, selected) do
+    case Enum.find_index(ids, &(&1 == selected)) do
+      nil -> 0
+      index -> index
+    end
+  end
+
+  defp tree_toggle(rows, index, expanded) do
+    case Enum.at(rows, index) do
+      {id, _label, _depth, kind} when kind in [:expanded, :collapsed] ->
+        new_expanded =
+          if MapSet.member?(expanded, id) do
+            MapSet.delete(expanded, id)
+          else
+            MapSet.put(expanded, id)
+          end
+
+        {:toggle, id, new_expanded}
+
+      _leaf ->
+        :ignore
+    end
+  end
+
+  defp tree_enter(rows, index, expanded) do
+    case Enum.at(rows, index) do
+      {id, _label, _depth, :leaf} ->
+        {:chosen, id}
+
+      {_id, _label, _depth, kind} when kind in [:expanded, :collapsed] ->
+        tree_toggle(rows, index, expanded)
+
+      _miss ->
+        :ignore
+    end
+  end
+
+  defp spark_sample(values, nil), do: values
+
+  defp spark_sample(_values, width) when is_integer(width) and width <= 0, do: []
+
+  defp spark_sample(values, width) when is_integer(width) do
+    count = length(values)
+
+    cond do
+      count == 0 ->
+        []
+
+      width == 1 ->
+        [List.last(values)]
+
+      count <= width ->
+        values
+
+      true ->
+        Enum.map(0..(width - 1), fn i ->
+          idx = div(i * (count - 1), width - 1)
+          Enum.at(values, idx)
+        end)
+    end
+  end
+
+  defp spark_bounds(values, opts) do
+    data_min = Enum.min(values)
+    data_max = Enum.max(values)
+    lo = Keyword.get(opts, :min, data_min)
+    hi = Keyword.get(opts, :max, data_max)
+
+    cond do
+      hi > lo -> {lo * 1.0, hi * 1.0}
+      true -> {lo * 1.0, lo * 1.0}
+    end
+  end
+
+  defp spark_row(values, lo, hi) do
+    bars = @spark_bars
+    last = length(bars) - 1
+
+    values
+    |> Enum.map(fn value ->
+      level =
+        if hi == lo do
+          div(last, 2)
+        else
+          ratio = (value - lo) / (hi - lo)
+          round(clamp_ratio(ratio) * last)
+        end
+
+      Enum.at(bars, level)
+    end)
+    |> Enum.join()
+  end
+
+  defp spark_columns(values, lo, hi, height) do
+    cols =
+      Enum.map(values, fn value ->
+        filled =
+          if hi == lo do
+            div(height, 2)
+          else
+            ratio = (value - lo) / (hi - lo)
+            round(clamp_ratio(ratio) * height)
+          end
+
+        Enum.map(1..height, fn row ->
+          # row 1 is the top
+          from_bottom = height - row + 1
+          if from_bottom <= filled, do: @filled, else: " "
+        end)
+      end)
+
+    Enum.map(0..(height - 1), fn row ->
+      cols |> Enum.map(&Enum.at(&1, row)) |> Enum.join()
+    end)
+  end
+
+  defp form_state(state) when is_map(state) do
+    %{
+      fields: Map.get(state, :fields, []),
+      values: Map.get(state, :values, %{}),
+      errors: Map.get(state, :errors, %{}),
+      focus: Map.get(state, :focus)
+    }
+  end
+
+  defp form_state(state) when is_list(state) do
+    form_state(%{
+      fields: Keyword.get(state, :fields, []),
+      values: Keyword.get(state, :values, %{}),
+      errors: Keyword.get(state, :errors, %{}),
+      focus: Keyword.get(state, :focus)
+    })
+  end
+
+  defp form_field_id(%{id: id}), do: id
+  defp form_field_id(field) when is_list(field), do: Keyword.fetch!(field, :id)
+  defp form_field_id(other), do: other
+
+  defp form_field_label(%{label: label}), do: to_string(label)
+  defp form_field_label(field) when is_list(field), do: to_string(Keyword.get(field, :label, ""))
+  defp form_field_label(%{id: id}), do: to_string(id)
+  defp form_field_label(other), do: to_string(other)
+
+  defp form_field_type(%{type: type}), do: type
+  defp form_field_type(field) when is_list(field), do: Keyword.get(field, :type, :input)
+  defp form_field_type(_), do: :input
+
+  defp form_field_options(%{options: options}) when is_list(options), do: options
+  defp form_field_options(field) when is_list(field), do: Keyword.get(field, :options, [])
+  defp form_field_options(_), do: []
+
+  defp form_render_control(:checkbox, _field, value, focused?) do
+    checkbox(value == true, focused: focused?)
+  end
+
+  defp form_render_control(:radio, field, value, focused?) do
+    options = form_field_options(field)
+    selected = form_option_index(options, value)
+    radio(options, selected: selected, focused: focused?)
+  end
+
+  # Form `:select` is a documented radio alias (no open/close state).
+  defp form_render_control(:select, field, value, focused?) do
+    form_render_control(:radio, field, value, focused?)
+  end
+
+  defp form_render_control(_input, _field, value, focused?) do
+    input(value_to_string(value),
+      focused: focused?,
+      cursor: String.length(value_to_string(value))
+    )
+  end
+
+  defp value_to_string(nil), do: ""
+  defp value_to_string(value) when is_binary(value), do: value
+  defp value_to_string(value), do: to_string(value)
+
+  defp form_option_index(options, value) do
+    case Enum.find_index(options, &form_option_match?(&1, value)) do
+      nil -> 0
+      index -> index
+    end
+  end
+
+  defp form_option_match?({id, _label}, value), do: id == value
+  defp form_option_match?(%{id: id}, value), do: id == value
+  defp form_option_match?(other, value), do: other == value
+
+  defp form_option_value({id, _label}), do: id
+  defp form_option_value(%{id: id}), do: id
+  defp form_option_value(other), do: other
+
+  defp form_next_focus([], _focus, _dir), do: nil
+
+  defp form_next_focus(ids, focus, dir) do
+    count = length(ids)
+
+    index =
+      case Enum.find_index(ids, &(&1 == focus)) do
+        nil -> 0
+        i -> i
+      end
+
+    next =
+      case dir do
+        :next -> rem(index + 1, count)
+        :prev -> rem(index - 1 + count, count)
+      end
+
+    Enum.at(ids, next)
+  end
+
+  # Enter submits unless the focused field is a text input (then it would conflict).
+  # For input fields, parent can still call form_validate/2 or send a custom submit.
+  defp form_submit_event?(fields, focus) do
+    case Enum.find(fields, &(form_field_id(&1) == focus)) do
+      nil -> true
+      field -> form_field_type(field) != :input
+    end
+  end
+
+  defp form_submit(fields, values) do
+    case form_validate(fields, values) do
+      {:ok, values} ->
+        {:submit, values}
+
+      {:error, errors} ->
+        focus =
+          fields
+          |> Enum.map(&form_field_id/1)
+          |> Enum.find(&Map.has_key?(errors, &1))
+
+        {:invalid, errors, focus}
+    end
+  end
+
+  defp form_control_event(event, fields, values, focus) do
+    field = Enum.find(fields, &(form_field_id(&1) == focus))
+
+    case field do
+      nil ->
+        :ignore
+
+      field ->
+        id = form_field_id(field)
+        value = Map.get(values, id)
+
+        case form_field_type(field) do
+          :checkbox ->
+            case checkbox_event(event, value == true) do
+              {:toggle, new_value} -> {:change, id, new_value}
+              :ignore -> :ignore
+            end
+
+          type when type in [:radio, :select] ->
+            options = form_field_options(field)
+            selected = form_option_index(options, value)
+
+            case radio_event(event, selected, length(options)) do
+              {:select, index} -> {:change, id, form_option_value(Enum.at(options, index))}
+              {:chosen, index} -> {:change, id, form_option_value(Enum.at(options, index))}
+              :ignore -> :ignore
+            end
+
+          :input ->
+            cursor = String.length(value_to_string(value))
+
+            case input_event(event, value_to_string(value), cursor) do
+              {:edit, new_value, _cursor} -> {:change, id, new_value}
+              {:submit, _value} -> form_submit(fields, values)
+              :cancel -> :ignore
+              :ignore -> :ignore
+            end
+
+          _other ->
+            :ignore
+        end
+    end
+  end
+
+  defp form_field_error(field, value) do
+    required? =
+      case field do
+        %{required: req} -> req
+        field when is_list(field) -> Keyword.get(field, :required, false)
+        _ -> false
+      end
+
+    blank? = value in [nil, "", false]
+
+    cond do
+      required? and blank? ->
+        "required"
+
+      true ->
+        validate =
+          case field do
+            %{validate: fun} when is_function(fun, 1) -> fun
+            field when is_list(field) -> Keyword.get(field, :validate)
+            _ -> nil
+          end
+
+        case validate do
+          fun when is_function(fun, 1) ->
+            case fun.(value) do
+              :ok -> nil
+              {:error, message} -> to_string(message)
+              _other -> nil
+            end
+
+          _nil ->
+            nil
+        end
+    end
+  end
+
+  defp filter_file_entries(entries, nil), do: Enum.map(entries, &normalize_file_entry/1)
+  defp filter_file_entries(entries, []), do: Enum.map(entries, &normalize_file_entry/1)
+
+  defp filter_file_entries(entries, extensions) when is_list(extensions) do
+    allowed =
+      extensions
+      |> Enum.map(&String.downcase/1)
+      |> MapSet.new()
+
+    entries
+    |> Enum.map(&normalize_file_entry/1)
+    |> Enum.filter(fn entry ->
+      case file_entry_type(entry) do
+        :dir -> true
+        :file -> MapSet.member?(allowed, Path.extname(String.downcase(file_entry_name(entry))))
+      end
+    end)
+  end
+
+  defp normalize_file_entry(%{name: name, type: type} = entry)
+       when type in [:file, :dir] and is_binary(name),
+       do: entry
+
+  defp normalize_file_entry(%{name: name} = entry) when is_binary(name),
+    do: Map.put(entry, :type, :file)
+
+  defp normalize_file_entry({name, type}) when type in [:file, :dir] and is_binary(name),
+    do: %{name: name, type: type}
+
+  defp normalize_file_entry(name) when is_binary(name), do: %{name: name, type: :file}
+
+  defp normalize_file_entry(other), do: %{name: to_string(other), type: :file}
+
+  defp file_entry_name(%{name: name}), do: name
+  defp file_entry_name({name, _type}), do: name
+  defp file_entry_name(name) when is_binary(name), do: name
+  defp file_entry_name(other), do: to_string(other)
+
+  defp file_entry_type(%{type: type}) when type in [:file, :dir], do: type
+  defp file_entry_type({_name, type}) when type in [:file, :dir], do: type
+  defp file_entry_type(_), do: :file
+
+  defp file_entry_label(entry) do
+    name = file_entry_name(entry)
+
+    case file_entry_type(entry) do
+      :dir -> name <> @dir_marker
+      :file -> name
+    end
+  end
 end
