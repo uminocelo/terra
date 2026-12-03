@@ -155,9 +155,16 @@ defmodule Terra.ExamplesTest do
              state.phase == :break and state.cycles >= 1
            end)
 
+    # Pause so further ticks cannot race the snapshot (break is only 1s).
+    Terra.Test.send_keys(machine, [{:char, " "}])
+    state = Terra.Test.state(machine)
+    assert state.phase == :break
+    assert state.cycles >= 1
+    assert state.running == false
+
     snapshot = Terra.Test.render(machine)
     assert snapshot =~ "Break"
-    assert snapshot =~ "cycles: 1"
+    assert snapshot =~ "cycles: #{state.cycles}"
     assert snapshot =~ "█" or snapshot =~ "░"
 
     Terra.Test.stop(machine)
