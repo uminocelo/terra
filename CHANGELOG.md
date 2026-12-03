@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- **Terminal DX** (US-14):
+  - Runtime/Terminal `screen: :inline` skips the alternate screen so quit leaves
+    scrollback visible; default remains `:alt`.
+  - `Terra.Terminal.window_title/1` (OSC 2) and `cursor_shape/1` (DECSCUSR);
+    unsupported terminals ignore the bytes. Restore resets cursor shape.
+  - `{:exec, cmd, msg}` leaves the TUI, runs a shell string or `{exe, args}`,
+    then restores; `Terra.Command.editor/2` builds a `$VISUAL`/`$EDITOR` exec.
+    Start failures deliver `{:error, reason}` without corrupting the terminal.
+  - `{:suspend, msg}` leave/resume round-trip; on a real Unix TTY best-effort
+    `SIGTSTP` / `SIGCONT`. Ctrl+Z arrives as `{:ctrl, :z}` (ISIG off) — map it
+    to suspend/exec in the app.
+  - Opt-in `kitty_keyboard: true` pushes Kitty keyboard protocol on enter and
+    pops on exit; parser accepts unmodified CSI-u and Ctrl-modified reports.
+  - `Terra.Markdown` syntax highlighting for `elixir` / `json` / `text` fences,
+    plus a pluggable `:lexer` callback; unknown languages stay plain green.
+
 ## 1.3.0
 
 Ships Terra 1.2 (chat-capable MVP) and Terra 1.3 (app shell) together — first

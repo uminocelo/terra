@@ -77,6 +77,8 @@ mix run examples/counter.exs
 What happens:
 
 1. `Terra.run/1` takes the terminal (raw mode, alternate screen, hidden cursor).
+   Pass `screen: :inline` to skip the alt screen so quit leaves scrollback
+   visible; pass `kitty_keyboard: true` for unambiguous Kitty key reports.
 2. `init/1` returns `0`.
 3. `view/1` is rendered to a cell grid and painted.
 4. Each keypress becomes an event, `update/2` produces a new state, and the frame
@@ -248,7 +250,10 @@ Supported keys: `:fg`, `:bg` (named colour, `0..255`, `{r,g,b}`, or
 `:reverse`. Unknown keys are ignored rather than crashing a frame.
 `Terra.Terminal.Capabilities` detects color depth so RGB downsamples on
 256/16-colour terminals. Copy with `Terra.Terminal.copy/1` (OSC 52); debug
-without breaking the alt screen via `Terra.log_to_file/1`.
+without breaking the alt screen via `Terra.log_to_file/1`. Set the window
+title with `Terra.Terminal.window_title/1` (OSC 2) and the cursor shape with
+`cursor_shape/1` (`:block` / `:underline` / `:bar` / `:default`) — unsupported
+terminals ignore those sequences.
 
 Named colours: `:black`, `:red`, `:green`, `:yellow`, `:blue`, `:magenta`,
 `:cyan`, `:white`, and the same with a `:bright_` prefix.
@@ -373,8 +378,9 @@ end
 For layout regressions, pin a full frame with `Terra.Test.assert_golden/2`
 (readable line diff on mismatch; rewrite fixtures with
 `TERRA_UPDATE_GOLDENS=1`). Model replies can use `Terra.Markdown.to_view/1`
-for headings, emphasis, lists, quotes, and fenced code. See
-`guides/composition.md` for parent-owned nesting of viewport + textarea + list.
+for headings, emphasis, lists, quotes, and fenced code (`elixir` / `json` /
+`text` fences get token styles; pass `lexer: fun/2` for a custom highlighter).
+See `guides/composition.md` for parent-owned nesting of viewport + textarea + list.
 
 Ticks work headlessly too:
 
@@ -401,8 +407,11 @@ path it can observe:
 | the process that called `run/1` dies | restore |
 | the runtime is killed (`:kill`) | restore via the monitored terminal owner |
 
-After each path: cooked input mode, visible cursor, main screen, and your shell
-is usable.
+After each path: cooked input mode, visible cursor (default shape), main screen
+(when alt-screen was used), Kitty/paste/mouse modes off, and your shell is
+usable. Inline mode never entered the alt screen, so scrollback from the run
+stays visible. `{:exec, …}` / `{:suspend, …}` temporarily leave and re-enter
+without ending the restore contract — a failed editor start still restores.
 
 Crash handling means the error is never swallowed:
 

@@ -59,7 +59,9 @@ Keys arrive as a small runtime event union, never as raw bytes:
 ```
 
 Partial escape and UTF-8 sequences are buffered, so a split arrow or a split
-multi-byte character is emitted once, correctly.
+multi-byte character is emitted once, correctly. Opt in to Kitty keyboard
+protocol with `Terra.run(App, kitty_keyboard: true)`. For one-shot CLIs that
+should leave scrollback, use `screen: :inline`.
 
 Run the key debugger to watch events arrive as Terra parses them: `mix run examples/keys.exs`.
 

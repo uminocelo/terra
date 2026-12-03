@@ -33,10 +33,28 @@ def update({:loaded, {:error, reason}}, state), do: %{state | error: inspect(rea
 | `{:batch, [cmd]}` | Starts every child without waiting; nested lists flatten |
 | `{:sequence, [cmd]}` | Starts the next child after the previous completes |
 | `{:task, fun, msg}` | `{msg, {:ok, value}}` or `{msg, {:error, reason}}` (raise/throw/exit) |
+| `{:exec, cmd, msg}` | Leaves the TUI, runs `cmd` (shell string or `{exe, args}`), restores; `{msg, {:ok, {lines, status}}}` or `{msg, {:error, reason}}` |
+| `{:suspend, msg}` | Leaves the TUI, best-effort Unix `SIGTSTP` on a real TTY, restores; `{msg, :ok}` or `{msg, {:error, reason}}` |
 
 A non-zero exit status from a port or stream command is data, not an error: the
 command ran and produced output, and your app decides what that output means. A
 failing `mix test` run is still parseable. Empty stream chunks are skipped.
+
+### External editor and Ctrl+Z
+
+Terra turns off tty `ISIG` while it owns the terminal, so Ctrl+Z arrives as
+`{:ctrl, :z}` instead of suspending the process. Map it to `{:suspend, msg}` or
+`{:exec, …}` when you want a shell suspend or `$EDITOR` round-trip:
+
+```elixir
+def update({:ctrl, :z}, state), do: {state, [{:suspend, :resumed}]}
+def update(:edit, state), do: {state, [Terra.Command.editor(state.path, :edited)]}
+def update({:edited, {:ok, _}}, state), do: reload(state)
+def update({:edited, {:error, reason}}, state), do: %{state | error: reason}
+```
+
+`leave_for_external` / `resume_after_external` keep the restore contract: a
+failure to start the editor still returns the TTY to Terra's modes.
 
 `{:port, …}` is unchanged: one-shot, result only at exit. Use `{:stream, …}` when
 you need tokens or lines while the process is still running; keep the opaque

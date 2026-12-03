@@ -28,6 +28,21 @@ defmodule Terra.Command do
       nested sequences flatten; a nested batch waits for all of its children.
     * `{:task, fun, msg}`: runs a 0-arity function off the view path; delivers
       `{msg, {:ok, value}}` or `{msg, {:error, reason}}` (raise / throw / exit).
+    * `{:exec, cmd, msg}`: temporarily leaves the TUI, runs an external program,
+      then restores. `cmd` is a shell string or `{executable, [arg]}`. Delivers
+      `{msg, {:ok, {lines, status}}}` or `{msg, {:error, reason}}`. Use
+      `editor/2` to build a `$VISUAL`/`$EDITOR` command.
+    * `{:suspend, msg}`: leaves the TUI and, on Unix with a real TTY, stops the
+      OS process with `SIGTSTP` until `SIGCONT`; then restores and delivers
+      `{msg, :ok}` or `{msg, {:error, reason}}`. Headless / capture backends
+      round-trip leave+resume without signaling.
+
+  ## Ctrl+Z / suspend
+
+  Terra disables tty `ISIG` while it owns the terminal, so Ctrl+Z arrives as
+  `{:ctrl, :z}` rather than suspending the process. Map that event to
+  `{:suspend, msg}` (or `{:exec, …}`) when you want a shell suspend / editor
+  round-trip. True job-control suspend is Unix-only.
 
   A non-zero exit status is not an error: the command ran and produced output,
   and the app decides what that output means (a failing `mix test` run is still
@@ -38,6 +53,8 @@ defmodule Terra.Command do
   """
 
   @type stream_id :: reference()
+
+  @type exec_cmd :: binary | {binary, [binary]}
 
   @type t ::
           {:tick, non_neg_integer, term}
@@ -50,6 +67,8 @@ defmodule Terra.Command do
           | {:batch, [t]}
           | {:sequence, [t]}
           | {:task, (-> term), term}
+          | {:exec, exec_cmd, term}
+          | {:suspend, term}
 
   @doc false
   @spec run(t(), pid) :: pid
@@ -77,6 +96,18 @@ defmodule Terra.Command do
     end)
   end
 
+  @doc """
+  Builds `{:exec, shell, msg}` that opens `path` in `$VISUAL` or `$EDITOR`.
+
+  Falls back to `vi` when neither env var is set. The editor string is passed
+  through `/bin/sh -c` so values like `code --wait` work.
+  """
+  @spec editor(Path.t(), term) :: {:exec, binary, term}
+  def editor(path, msg) when is_binary(path) do
+    editor = System.get_env("VISUAL") || System.get_env("EDITOR") || "vi"
+    {:exec, "#{editor} #{shell_quote(path)}", msg}
+  end
+
   @doc false
   @spec start_stream(binary, term, keyword, pid, stream_id) :: pid
   def start_stream(cmd, msg, opts, runtime, id)
@@ -86,6 +117,124 @@ defmodule Terra.Command do
     spawn_link(fn ->
       stream_main(cmd, msg, line?, runtime, id)
     end)
+  end
+
+  @doc false
+  @spec start_exec(exec_cmd, term, pid, pid | nil) :: pid
+  def start_exec(cmd, msg, runtime, input)
+      when is_pid(runtime) and (is_nil(input) or is_pid(input)) do
+    spawn_link(fn ->
+      if input, do: Terra.Input.pause(input)
+
+      result =
+        try do
+          case Terra.Terminal.leave_for_external() do
+            :ok ->
+              try do
+                run_exec(cmd)
+              after
+                _ = Terra.Terminal.resume_after_external()
+              end
+
+            {:error, reason} ->
+              {:error, reason}
+          end
+        after
+          if input, do: Terra.Input.resume(input)
+        end
+
+      send(runtime, {:terra_command, self(), msg, result})
+    end)
+  end
+
+  @doc false
+  @spec start_suspend(term, pid, pid | nil) :: pid
+  def start_suspend(msg, runtime, input)
+      when is_pid(runtime) and (is_nil(input) or is_pid(input)) do
+    spawn_link(fn ->
+      if input, do: Terra.Input.pause(input)
+
+      result =
+        try do
+          case Terra.Terminal.leave_for_external() do
+            :ok ->
+              try do
+                do_suspend()
+              after
+                _ = Terra.Terminal.resume_after_external()
+              end
+
+            {:error, reason} ->
+              {:error, reason}
+          end
+        after
+          if input, do: Terra.Input.resume(input)
+        end
+
+      send(runtime, {:terra_command, self(), msg, result})
+    end)
+  end
+
+  defp run_exec(cmd) when is_binary(cmd) do
+    {output, status} = System.cmd("/bin/sh", ["-c", cmd], stderr_to_stdout: true)
+    {:ok, {to_lines_bin(output), status}}
+  rescue
+    error in ErlangError -> {:error, error.original}
+    error -> {:error, error}
+  end
+
+  defp run_exec({exe, args}) when is_binary(exe) and is_list(args) do
+    {output, status} = System.cmd(exe, args, stderr_to_stdout: true)
+    {:ok, {to_lines_bin(output), status}}
+  rescue
+    error in ErlangError -> {:error, error.original}
+    error -> {:error, error}
+  end
+
+  defp to_lines_bin(output) when is_binary(output) do
+    String.split(output, "\n", trim: true)
+  end
+
+  defp do_suspend do
+    case Terra.Terminal.info() do
+      %{real_tty?: true} ->
+        _ = unix_signal_suspend()
+        :ok
+
+      _other ->
+        # Capture / headless: leave+resume already exercised the restore path.
+        :ok
+    end
+  rescue
+    error -> {:error, error}
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
+  end
+
+  # Best-effort Unix job-control suspend. Only called when owning a real TTY.
+  defp unix_signal_suspend do
+    case :os.type() do
+      {:unix, _} ->
+        os_pid = System.pid()
+
+        case System.cmd("kill", ["-TSTP", os_pid], stderr_to_stdout: true) do
+          {_out, 0} ->
+            Process.sleep(10)
+            true
+
+          _other ->
+            false
+        end
+
+      _other ->
+        false
+    end
+  rescue
+    _error -> false
+  end
+
+  defp shell_quote(path) do
+    "'" <> String.replace(path, "'", "'\"'\"'") <> "'"
   end
 
   defp run_port(cmd) do

@@ -239,6 +239,8 @@ defmodule Terra.TerminalTest do
       assert ANSI.bracketed_paste(false) == "\e[?2004l"
       assert ANSI.mouse_tracking(true) == "\e[?1000h\e[?1006h"
       assert ANSI.mouse_tracking(false) == "\e[?1006l\e[?1000l"
+      assert ANSI.kitty_keyboard(true) == "\e[>1u"
+      assert ANSI.kitty_keyboard(false) == "\e[<u"
     end
 
     test "bracketed_paste/1 writes the enable and disable sequences" do
@@ -368,6 +370,95 @@ defmodule Terra.TerminalTest do
       assert {:ok, {columns, rows}} = TTY.size()
       assert is_integer(columns) and columns > 0
       assert is_integer(rows) and rows > 0
+    end
+  end
+
+  describe "inline mode" do
+    test "skips alt screen on enter and restore" do
+      assert {:ok, info} = Terra.Terminal.enter(backend: CaptureBackend, screen: :inline)
+      assert info.screen == :inline
+      assert info.entered?
+
+      output = CaptureBackend.output()
+      refute output =~ ANSI.alt_screen(true)
+      assert output =~ ANSI.cursor(:hide)
+      assert output =~ ANSI.bracketed_paste(true)
+
+      assert :ok = Terra.Terminal.exit()
+      restored = CaptureBackend.output()
+      refute restored =~ ANSI.alt_screen(false)
+      assert restored =~ ANSI.cursor(:show)
+      assert restored =~ ANSI.bracketed_paste(false)
+    end
+
+    test "default screen remains alt" do
+      assert {:ok, info} = enter()
+      assert info.screen == :alt
+      assert CaptureBackend.output() =~ ANSI.alt_screen(true)
+    end
+  end
+
+  describe "cursor shape and window title" do
+    setup do
+      {:ok, _pid} = Terra.Terminal.start(backend: CaptureBackend)
+      :ok
+    end
+
+    test "ANSI helpers emit DECSCUSR and OSC 2" do
+      assert ANSI.cursor_shape(:block) == "\e[2 q"
+      assert ANSI.cursor_shape(:underline) == "\e[4 q"
+      assert ANSI.cursor_shape(:bar) == "\e[6 q"
+      assert ANSI.cursor_shape(:default) == "\e[0 q"
+      assert ANSI.window_title("Terra") == "\e]2;Terra\a"
+      assert ANSI.window_title("a\e\ab") == "\e]2;ab\a"
+    end
+
+    test "Terminal helpers write the sequences" do
+      assert :ok = Terra.Terminal.cursor_shape(:bar)
+      assert :ok = Terra.Terminal.window_title("channel")
+
+      output = CaptureBackend.output()
+      assert output =~ "\e[6 q"
+      assert output =~ "\e]2;channel\a"
+    end
+  end
+
+  describe "kitty keyboard opt-in" do
+    test "enables on enter and disables on restore" do
+      assert {:ok, info} =
+               Terra.Terminal.enter(backend: CaptureBackend, kitty_keyboard: true)
+
+      assert info.kitty_keyboard?
+      assert CaptureBackend.output() =~ ANSI.kitty_keyboard(true)
+
+      assert :ok = Terra.Terminal.exit()
+      assert CaptureBackend.output() =~ ANSI.kitty_keyboard(false)
+    end
+
+    test "does not enable when opt is off" do
+      assert {:ok, info} = enter()
+      refute info.kitty_keyboard?
+      refute CaptureBackend.output() =~ ANSI.kitty_keyboard(true)
+    end
+  end
+
+  describe "leave_for_external / resume_after_external" do
+    test "tears down modes then re-enters without stopping the owner" do
+      assert {:ok, _} = enter()
+      assert :ok = Terra.Terminal.leave_for_external()
+
+      info = Terra.Terminal.info()
+      assert info.entered?
+      assert info.external?
+      assert CaptureBackend.output() =~ ANSI.alt_screen(false)
+
+      assert :ok = Terra.Terminal.resume_after_external()
+      info = Terra.Terminal.info()
+      refute info.external?
+      assert info.raw?
+
+      # enter sequence written again after resume
+      assert CaptureBackend.output() =~ ANSI.alt_screen(true)
     end
   end
 

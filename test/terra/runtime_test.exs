@@ -219,6 +219,32 @@ defmodule Terra.RuntimeTest do
         Runtime.run(Terra.RuntimeTest.NotAnApp, terminal: false)
       end
     end
+
+    test "screen: :inline skips alt screen on enter and restore" do
+      pid =
+        start_live(Counter,
+          screen: :inline,
+          events: [{:char, "q"}]
+        )
+
+      assert_receive {:terra_runtime, ^pid, {:done, 0}}
+      assert eventually(fn -> Terminal.info() == nil end)
+      output = CaptureBackend.output()
+      refute output =~ ANSI.alt_screen(true)
+      refute output =~ ANSI.alt_screen(false)
+    end
+
+    test "kitty_keyboard: true enables and disables the protocol" do
+      pid =
+        start_live(Counter,
+          kitty_keyboard: true,
+          events: [{:char, "q"}]
+        )
+
+      assert_receive {:terra_runtime, ^pid, {:done, 0}}
+      assert eventually(fn -> CaptureBackend.output() =~ ANSI.kitty_keyboard(false) end)
+      assert CaptureBackend.output() =~ ANSI.kitty_keyboard(true)
+    end
   end
 
   describe "headless machine" do
