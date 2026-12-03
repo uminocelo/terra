@@ -70,7 +70,7 @@ defmodule Terra.MixProject do
       groups_for_modules: [
         Runtime: [Terra, Terra.App, Terra.Runtime],
         Terminal: [Terra.Terminal, Terra.Terminal.Capabilities, Terra.Input],
-        View: [Terra.View, Terra.Renderer, Terra.Widget, Terra.Focus, Terra.Theme],
+        View: [Terra.View, Terra.Renderer, Terra.Widget, Terra.Focus, Terra.Theme, Terra.Key],
         Test: [Terra.Test]
       ],
       source_url_pattern: "https://github.com/uminocelo/terra/blob/main/%{path}#L%{line}",

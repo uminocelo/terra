@@ -91,8 +91,42 @@ defmodule Terra.Widget do
   OutMsgs: confirm → `:confirm` | `:cancel`; prompt → `{:edit, value, cursor}` |
   `{:submit, value}` | `:cancel`; error → `:dismiss`. Wrap with `View.overlay/3`
   and layer `:row`/`:col` to center over the main UI.
+
+  ## Help (from `Terra.Key` bindings)
+
+      Terra.Widget.help_short(bindings)
+      Terra.Widget.help_full(bindings)
+
+  Short help is one status-bar-style row of `key help` pairs; full help is a
+  two-column list. Both read the same binding list so footer and help page match.
+
+  ## Table
+
+      Terra.Widget.table(rows, columns: ["Name", "Role"], selected: 0)
+      Terra.Widget.table_event(event, selected, row_count)
+
+  `rows` are lists (cells by column index) or maps keyed by column id when
+  `columns: [{:name, "Name"}, …]`. OutMsgs match `list_event/3`.
+
+  ## Filterable list
+
+      Terra.Widget.filterable_list(items, filter: q, selected: i, height: 8)
+      Terra.Widget.filterable_list_event(event, state)
+
+  Parent-owned `%{filter, cursor, selected, items}`. Filter is case-insensitive
+  subsequence fuzzy match. OutMsgs: `{:filter, filter, cursor, selected}`,
+  `{:move, selected}`, `{:chosen, index, item}`, `:cancel`, `:ignore`.
+
+  ## Command palette
+
+      Terra.Widget.command_palette(commands, filter: q, selected: i)
+      Terra.Widget.command_palette_event(event, state)
+
+  Commands are `{id, label}` or `%{id:, label:}`. Open with `Terra.Key` on
+  `{:ctrl, :k}` / `{:char, ":"}`. Choose yields `{:run, id}`.
   """
 
+  alias Terra.Key
   alias Terra.View
   alias Terra.Width
 
@@ -737,6 +771,219 @@ defmodule Terra.Widget do
     end
   end
 
+  @doc """
+  Renders short help from a `Terra.Key` binding list as one status-bar row.
+  """
+  @spec help_short(Key.t(), keyword) :: View.t()
+  def help_short(bindings, opts \\ []) when is_list(bindings) do
+    segments =
+      bindings
+      |> Key.help_short()
+      |> Enum.map(fn {keys, help} -> keys <> " " <> help end)
+
+    status_bar(segments, opts)
+  end
+
+  @doc """
+  Renders full help from a `Terra.Key` binding list as `key  description` rows.
+  """
+  @spec help_full(Key.t(), keyword) :: View.t()
+  def help_full(bindings, opts \\ []) when is_list(bindings) do
+    key_width =
+      bindings
+      |> Key.help_full()
+      |> Enum.map(fn {keys, _} -> String.length(keys) end)
+      |> Enum.max(fn -> 0 end)
+
+    rows =
+      Enum.map(Key.help_full(bindings), fn {keys, help} ->
+        padded = String.pad_trailing(keys, key_width)
+        View.text(padded <> "  " <> help)
+      end)
+
+    title = Keyword.get(opts, :title)
+
+    case title do
+      nil -> View.vstack(rows)
+      title -> View.box(View.vstack(rows), title: title)
+    end
+  end
+
+  @doc """
+  Renders a table with a header row and a selectable body.
+
+  Options:
+
+  - `:columns` — list of binaries (labels) or `{id, label}` pairs (default: inferred
+    from the first row when it is a list, otherwise `Map.keys` for maps)
+  - `:selected` — highlighted body row (default 0)
+  - `:height` — visible body rows (header is extra)
+  - `:focused` — highlight style (default true)
+  """
+  @spec table([term], keyword) :: View.t()
+  def table(rows, opts \\ []) when is_list(rows) do
+    columns = table_columns(rows, Keyword.get(opts, :columns))
+    selected = Keyword.get(opts, :selected, 0) || 0
+    height = Keyword.get(opts, :height)
+    focused = Keyword.get(opts, :focused, true)
+    widths = table_widths(rows, columns)
+
+    header =
+      columns
+      |> Enum.map(fn col ->
+        String.pad_trailing(table_column_label(col), widths[table_column_id(col)])
+      end)
+      |> Enum.join(" ")
+      |> then(&View.text(&1, bold: true))
+
+    count = length(rows)
+    offset = window_offset(selected, count, height)
+
+    body =
+      rows
+      |> Enum.with_index()
+      |> Enum.drop(offset)
+      |> maybe_take(height)
+      |> Enum.map(fn {row, index} ->
+        line =
+          columns
+          |> Enum.map(fn col ->
+            id = table_column_id(col)
+            cell = table_cell(row, col) |> to_string() |> String.pad_trailing(widths[id])
+            cell
+          end)
+          |> Enum.join(" ")
+
+        View.text(line, row_style(index == selected, focused))
+      end)
+
+    View.vstack([header | body])
+  end
+
+  @doc """
+  Turns a table event into a documented value for the parent.
+
+  Same OutMsgs as `list_event/3`: `{:move, index}`, `{:chosen, index}`, `:cancel`,
+  or `:ignore`.
+  """
+  @spec table_event(Terra.event(), non_neg_integer, non_neg_integer, keyword) ::
+          {:move, non_neg_integer} | {:chosen, non_neg_integer} | :cancel | :ignore
+  def table_event(event, index, count, opts \\ []), do: list_event(event, index, count, opts)
+
+  @doc """
+  Renders a filterable list: filter line plus matching rows.
+
+  Options: `:filter`, `:selected`, `:height` (body rows), `:focused`,
+  `:empty` (message when nothing matches, default `"No matches"`),
+  `:prompt` (filter prefix, default `"> "`).
+  """
+  @spec filterable_list([term], keyword) :: View.t()
+  def filterable_list(items, opts \\ []) when is_list(items) do
+    filter = Keyword.get(opts, :filter, "") || ""
+    selected = Keyword.get(opts, :selected, 0) || 0
+    height = Keyword.get(opts, :height)
+    focused = Keyword.get(opts, :focused, true)
+    empty = Keyword.get(opts, :empty, "No matches")
+    prompt = Keyword.get(opts, :prompt, "> ")
+
+    matches = filter_items(items, filter)
+    filter_row = View.text(prompt <> filter)
+
+    body =
+      case matches do
+        [] ->
+          [View.text(empty, dim: true)]
+
+        matches ->
+          labels = Enum.map(matches, &item_label/1)
+          [list(labels, selected: selected, height: height, focused: focused)]
+      end
+
+    View.vstack([filter_row | body])
+  end
+
+  @doc """
+  Turns a filterable-list event into a documented value for the parent.
+
+  `state` needs `:filter`, `:cursor`, `:selected`, and `:items`. Returns:
+
+  - `{:filter, filter, cursor, selected}` when the query changes (selection resets)
+  - `{:move, selected}` when navigating matches
+  - `{:chosen, index, item}` on Enter over a match
+  - `:cancel` on Escape
+  - `:ignore` otherwise
+  """
+  @spec filterable_list_event(Terra.event(), map) ::
+          {:filter, binary, non_neg_integer, non_neg_integer}
+          | {:move, non_neg_integer}
+          | {:chosen, non_neg_integer, term}
+          | :cancel
+          | :ignore
+  def filterable_list_event(event, state) when is_map(state) do
+    filter = Map.get(state, :filter, "")
+    cursor = Map.get(state, :cursor, String.length(filter))
+    selected = Map.get(state, :selected, 0)
+    items = Map.get(state, :items, [])
+    matches = filter_items(items, filter)
+    count = length(matches)
+
+    case input_event(event, filter, cursor) do
+      {:edit, new_filter, new_cursor} ->
+        {:filter, new_filter, new_cursor, 0}
+
+      {:submit, _value} ->
+        filterable_choose(matches, selected)
+
+      :cancel ->
+        :cancel
+
+      :ignore ->
+        # Enter/Escape already handled above; j/k type into the filter.
+        # Only arrow navigation reaches here as :move.
+        case list_event(event, selected, count) do
+          {:move, index} -> {:move, index}
+          _other -> :ignore
+        end
+    end
+  end
+
+  @doc """
+  Renders a command palette as a titled filterable list of commands.
+
+  Commands are `{id, label}` or `%{id: id, label: label}`. Options match
+  `filterable_list/2`, plus `:title` (default `"Commands"`).
+  """
+  @spec command_palette([term], keyword) :: View.t()
+  def command_palette(commands, opts \\ []) when is_list(commands) do
+    title = Keyword.get(opts, :title, "Commands")
+    list_opts = Keyword.drop(opts, [:title])
+    items = Enum.map(commands, &command_item/1)
+
+    View.box(filterable_list(items, list_opts), title: title, border: :rounded)
+  end
+
+  @doc """
+  Turns a command-palette event into a documented value for the parent.
+
+  Same state shape as `filterable_list_event/2` (`:items` should be the command
+  list). Choose becomes `{:run, id}` instead of `{:chosen, …}`.
+  """
+  @spec command_palette_event(Terra.event(), map) ::
+          {:filter, binary, non_neg_integer, non_neg_integer}
+          | {:move, non_neg_integer}
+          | {:run, term}
+          | :cancel
+          | :ignore
+  def command_palette_event(event, state) when is_map(state) do
+    items = state |> Map.get(:items, []) |> Enum.map(&command_item/1)
+
+    case filterable_list_event(event, Map.put(state, :items, items)) do
+      {:chosen, _index, {id, _label}} -> {:run, id}
+      {:chosen, _index, %{id: id}} -> {:run, id}
+      other -> other
+    end
+  end
+
   defp row_style(true, true), do: [reverse: true]
   defp row_style(true, false), do: [underline: true]
   defp row_style(false, _focused), do: []
@@ -1088,4 +1335,116 @@ defmodule Terra.Widget do
 
   defp error_event(event) when event in [:enter, :esc], do: :dismiss
   defp error_event(_event), do: :ignore
+
+  defp table_columns(_rows, columns) when is_list(columns) and columns != [] do
+    columns
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {{id, label}, _index} -> {id, to_string(label)}
+      {label, index} when is_binary(label) -> {index, label}
+      {other, index} -> {index, to_string(other)}
+    end)
+  end
+
+  defp table_columns([row | _], _columns) when is_list(row) do
+    row
+    |> Enum.with_index()
+    |> Enum.map(fn {_cell, index} -> {index, "Col#{index + 1}"} end)
+  end
+
+  defp table_columns([row | _], _columns) when is_map(row) do
+    Enum.map(Map.keys(row), fn key -> {key, to_string(key)} end)
+  end
+
+  defp table_columns([], _columns), do: []
+
+  defp table_column_id({id, _label}), do: id
+  defp table_column_label({_id, label}), do: to_string(label)
+
+  defp table_cell(row, col) when is_list(row) do
+    Enum.at(row, table_column_id(col), "")
+  end
+
+  defp table_cell(row, col) when is_map(row) do
+    Map.get(row, table_column_id(col), "")
+  end
+
+  defp table_cell(row, _col), do: row
+
+  defp table_widths(rows, columns) do
+    Enum.reduce(columns, %{}, fn col, acc ->
+      id = table_column_id(col)
+      header_w = String.length(table_column_label(col))
+
+      body_w =
+        rows
+        |> Enum.map(fn row -> String.length(to_string(table_cell(row, col))) end)
+        |> Enum.max(fn -> 0 end)
+
+      Map.put(acc, id, max(header_w, body_w))
+    end)
+  end
+
+  defp filter_items(items, filter) when filter == "" or filter == nil, do: items
+
+  defp filter_items(items, filter) when is_binary(filter) do
+    query = String.downcase(filter)
+
+    items
+    |> Enum.map(fn item -> {item, fuzzy_score(item_label(item), query)} end)
+    |> Enum.reject(fn {_item, score} -> score < 0 end)
+    |> Enum.sort_by(fn {_item, score} -> score end)
+    |> Enum.map(fn {item, _score} -> item end)
+  end
+
+  # Lower score is better. -1 means no match.
+  defp fuzzy_score(label, query) do
+    haystack = String.downcase(label)
+
+    cond do
+      query == "" ->
+        0
+
+      String.contains?(haystack, query) ->
+        case :binary.match(haystack, query) do
+          {pos, _} -> pos
+          :nomatch -> -1
+        end
+
+      subsequence?(haystack, query) ->
+        1000 + String.length(haystack)
+
+      true ->
+        -1
+    end
+  end
+
+  defp subsequence?(haystack, query) do
+    query
+    |> String.graphemes()
+    |> Enum.reduce_while(haystack, fn grapheme, rest ->
+      case String.split(rest, grapheme, parts: 2) do
+        [_before, after_part] -> {:cont, after_part}
+        _miss -> {:halt, :nomatch}
+      end
+    end)
+    |> then(&(&1 != :nomatch))
+  end
+
+  defp item_label({_id, label}), do: to_string(label)
+  defp item_label(%{label: label}), do: to_string(label)
+  defp item_label(%{id: id}), do: to_string(id)
+  defp item_label(other), do: to_string(other)
+
+  defp filterable_choose([], _selected), do: :ignore
+
+  defp filterable_choose(matches, selected) do
+    index = clamp(selected, length(matches) - 1)
+    {:chosen, index, Enum.at(matches, index)}
+  end
+
+  defp command_item({id, label}), do: {id, to_string(label)}
+  defp command_item(%{id: id, label: label}), do: {id, to_string(label)}
+  defp command_item(%{id: id}), do: {id, to_string(id)}
+  defp command_item(other), do: {other, to_string(other)}
 end
