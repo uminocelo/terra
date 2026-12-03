@@ -52,8 +52,9 @@ walking skeleton: sidebar, scrolling log, textarea prompt, and a streaming
 reply you can cancel. `examples/keys.exs` debugs input by showing the last 20
 parsed events, and `examples/test_watcher.exs` runs `mix test` as a port command
 and lists failures. `guides/getting_started.md` is the one-page walkthrough,
-`guides/tutorial.md` goes deeper, and `guides/effects.md` covers commands,
-streams, and the watcher.
+`guides/tutorial.md` goes deeper, `guides/effects.md` covers commands,
+streams, and the watcher, and `guides/composition.md` covers parent-owned
+widget nesting (no child GenServers).
 
 The guides are published at <https://uminocelo.github.io/terra> and at
 <https://hexdocs.pm/terra>.

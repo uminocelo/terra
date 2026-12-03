@@ -370,6 +370,12 @@ defmodule CounterTest do
 end
 ```
 
+For layout regressions, pin a full frame with `Terra.Test.assert_golden/2`
+(readable line diff on mismatch; rewrite fixtures with
+`TERRA_UPDATE_GOLDENS=1`). Model replies can use `Terra.Markdown.to_view/1`
+for headings, emphasis, lists, quotes, and fenced code. See
+`guides/composition.md` for parent-owned nesting of viewport + textarea + list.
+
 Ticks work headlessly too:
 
 ```elixir

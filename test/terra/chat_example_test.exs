@@ -19,6 +19,8 @@ defmodule Terra.ChatExampleTest do
     end)
   end
 
+  @chat_golden Path.expand("../fixtures/goldens/chat.txt", __DIR__)
+
   test "golden frame shows sidebar, log, and prompt" do
     snapshot = Terra.Test.render(Chat, width: 72, height: 22)
 
@@ -26,6 +28,11 @@ defmodule Terra.ChatExampleTest do
     assert snapshot =~ "moon-a"
     assert snapshot =~ "prompt"
     assert snapshot =~ "Welcome to Terra chat"
+
+    # Optional fixture: create/update with TERRA_UPDATE_GOLDENS=1.
+    if File.exists?(@chat_golden) do
+      assert :ok = Terra.Test.assert_golden(snapshot, @chat_golden)
+    end
   end
 
   test "paste into prompt then feed_stream appends and sticks to bottom" do

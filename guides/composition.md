@@ -1,0 +1,129 @@
+# Composition guide
+
+Terra keeps **parent-owned state**. Widgets are pure functions: they turn the
+values you pass in into a `Terra.View`, and their `*_event` helpers return
+documented OutMsgs for your `update/2`. Nothing under `Terra.Widget` runs a
+loop, spawns a GenServer, or owns a process.
+
+That is intentional. Nested Bubbles-style child runtimes are a hard non-goal.
+Compose by nesting **views** and routing events in the parent app.
+
+## The pattern
+
+1. Keep widget state in the app (`draft`, `cursor`, `offset`, `selected`, …).
+2. Build the frame in `view/1` by calling widget render functions.
+3. In `event_to_msg/2` / `update/2`, call the matching `*_event` helper and
+   pattern-match the OutMsg.
+
+```elixir
+defmodule ChatShell do
+  use Terra
+  alias Terra.{Focus, Widget}
+
+  def init(_opts) do
+    %{
+      focus: :prompt,
+      log: "welcome\n",
+      offset: 0,
+      stick: true,
+      draft: "",
+      cursor: 0,
+      moons: ["moon-a", "moon-b"],
+      selected: 0
+    }
+  end
+
+  def event_to_msg(event, state) do
+    case Focus.event(event, Focus.ids(view(state)), state.focus) do
+      {:focus, id} -> {:focus, id}
+      :ignore -> route(event, state)
+    end
+  end
+
+  defp route(event, %{focus: :prompt} = state) do
+    Widget.textarea_event(event, state.draft, state.cursor)
+  end
+
+  defp route(event, %{focus: :sidebar} = state) do
+    Widget.list_event(event, state.selected, length(state.moons))
+  end
+
+  defp route(event, state) do
+    Widget.viewport_event(event, state.offset,
+      height: 10,
+      line_count: length(String.split(state.log, "\n"))
+    )
+  end
+
+  def update({:focus, id}, state), do: %{state | focus: id}
+
+  def update({:edit, draft, cursor}, state),
+    do: %{state | draft: draft, cursor: cursor}
+
+  def update({:submit, text}, state) do
+    %{state | log: state.log <> text <> "\n", draft: "", cursor: 0, stick: true}
+  end
+
+  def update({:move, index}, state), do: %{state | selected: index}
+  def update({:scroll, offset, stick}, state), do: %{state | offset: offset, stick: stick}
+  def update(_msg, state), do: state
+
+  def view(state) do
+    sidebar =
+      Focus.focus(
+        box(Widget.list(state.moons, selected: state.selected), title: "moons"),
+        :sidebar
+      )
+
+    log =
+      Focus.focus(
+        Widget.viewport(state.log,
+          offset: state.offset,
+          height: 10,
+          stick_bottom: state.stick
+        ),
+        :log
+      )
+
+    prompt =
+      Focus.focus(
+        Widget.textarea(state.draft,
+          cursor: state.cursor,
+          focused: state.focus == :prompt,
+          max_height: 4
+        ),
+        :prompt
+      )
+
+    hstack([
+      box(sidebar, width: 18),
+      vstack([box(log, grow: 1), box(prompt, height: 5)], grow: 1)
+    ])
+  end
+end
+```
+
+## What to nest
+
+| Piece | Parent owns | Helper |
+| --- | --- | --- |
+| Scrollable log | `offset`, `stick`, lines | `Widget.viewport` / `viewport_event` |
+| Multiline prompt | `draft`, `cursor` | `Widget.textarea` / `textarea_event` |
+| Sidebar roster | `selected`, items | `Widget.list` / `list_event` |
+| Tabs / modal / palette | open flag + selection | `Widget.tabs`, `modal`, `command_palette` |
+
+Use `View.overlay/3` to layer a modal or command palette over the main shell.
+Use `Terra.Key` so the same binding list drives matching and help.
+
+## Reference in this repo
+
+`examples/chat.exs` / `examples/chat_app.exs` is the Terra 1.2 walking skeleton:
+flex sidebar + viewport log + textarea prompt + streaming port. Headless
+coverage lives in `test/terra/chat_example_test.exs`.
+
+## What not to do
+
+- Do not start a GenServer per widget.
+- Do not put `update/2` inside a child module that Terra calls for you — the
+  runtime only calls your app module.
+- Do not reach for a nested component framework; lift state and pass OutMsgs.
