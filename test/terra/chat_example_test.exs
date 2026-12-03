@@ -19,6 +19,8 @@ defmodule Terra.ChatExampleTest do
     end)
   end
 
+  @chat_golden Path.expand("../fixtures/goldens/chat.txt", __DIR__)
+
   test "golden frame shows sidebar, log, and prompt" do
     snapshot = Terra.Test.render(Chat, width: 72, height: 22)
 
@@ -26,10 +28,22 @@ defmodule Terra.ChatExampleTest do
     assert snapshot =~ "moon-a"
     assert snapshot =~ "prompt"
     assert snapshot =~ "Welcome to Terra chat"
+
+    # Optional fixture: create/update with TERRA_UPDATE_GOLDENS=1.
+    if File.exists?(@chat_golden) do
+      assert :ok = Terra.Test.assert_golden(snapshot, @chat_golden)
+    end
   end
 
   test "paste into prompt then feed_stream appends and sticks to bottom" do
-    machine = Terra.Test.start(Chat, width: 72, height: 22)
+    # Neutral live stream so Port output cannot interleave with feed_stream
+    # (default_stream_cmd sleeps 0.15s and raced on CI OTP 29).
+    machine =
+      Terra.Test.start(Chat,
+        width: 72,
+        height: 22,
+        app: [stream_cmd: "true"]
+      )
 
     Terra.Test.send_keys(machine, [{:paste, "hello from paste"}])
     assert Terra.Test.state(machine).draft =~ "hello from paste"
@@ -37,6 +51,7 @@ defmodule Terra.ChatExampleTest do
     Terra.Test.send_keys(machine, [:enter])
     assert Terra.Test.state(machine).draft == ""
     assert Terra.Test.state(machine).log =~ "hello from paste"
+    assert eventually(fn -> Terra.Test.state(machine).streaming? == false end)
 
     {_pid, id} =
       Terra.Test.feed_stream(machine, :bot, [
@@ -51,6 +66,7 @@ defmodule Terra.ChatExampleTest do
 
     state = Terra.Test.state(machine)
     assert state.log =~ "assistant: one two three"
+    refute state.log =~ "thinking about"
     assert state.stick == true
 
     frame = Terra.Test.render(machine)

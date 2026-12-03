@@ -196,6 +196,116 @@ defmodule Terra.Test do
   def events(list) when is_list(list), do: Enum.flat_map(list, &events/1)
   def events(event), do: [event]
 
+  @doc """
+  Asserts a plain-text frame matches a golden fixture file.
+
+  `actual` is a binary snapshot (from `render/1-2`) or a module/view/pid that is
+  rendered first with `opts`. On mismatch, raises `ExUnit.AssertionError` with a
+  line-oriented diff so layout regressions are readable in CI.
+
+  Set `TERRA_UPDATE_GOLDENS=1` to rewrite the fixture from `actual` (creates
+  parent directories as needed). Prefer checking rewritten goldens into git.
+
+      Terra.Test.assert_golden(Chat, "test/fixtures/goldens/chat.txt",
+        width: 72, height: 22)
+  """
+  @spec assert_golden(binary | pid | module | Terra.View.t(), Path.t(), keyword) :: :ok
+  def assert_golden(actual, path, opts \\ [])
+
+  def assert_golden(actual, path, _opts) when is_binary(actual) and is_binary(path) do
+    path = Path.expand(path)
+    actual = normalize_snapshot(actual)
+
+    if update_goldens?() do
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, ensure_trailing_newline(actual))
+      :ok
+    else
+      expected =
+        case File.read(path) do
+          {:ok, body} ->
+            normalize_snapshot(body)
+
+          {:error, :enoent} ->
+            raise ExUnit.AssertionError,
+              message: """
+              golden fixture missing: #{path}
+
+              Re-run with TERRA_UPDATE_GOLDENS=1 to create it, then commit the file.
+              """
+
+          {:error, reason} ->
+            raise ExUnit.AssertionError,
+              message: "could not read golden #{path}: #{inspect(reason)}"
+        end
+
+      if actual == expected do
+        :ok
+      else
+        raise ExUnit.AssertionError,
+          message: """
+          golden mismatch: #{path}
+
+          #{diff_frames(expected, actual)}
+          """
+      end
+    end
+  end
+
+  def assert_golden(target, path, opts) when is_binary(path) do
+    snapshot =
+      cond do
+        is_pid(target) -> render(target)
+        is_atom(target) -> render(target, opts)
+        is_tuple(target) -> render(target, opts)
+      end
+
+    assert_golden(snapshot, path, opts)
+  end
+
+  @doc """
+  Returns a readable line-oriented diff between two plain-text frames.
+
+  Lines present only in `expected` are prefixed with `- `; only in `actual`
+  with `+ `. Matching lines are prefixed with `  `.
+  """
+  @spec diff_frames(binary, binary) :: binary
+  def diff_frames(expected, actual)
+      when is_binary(expected) and is_binary(actual) do
+    left = expected |> normalize_snapshot() |> String.split("\n")
+    right = actual |> normalize_snapshot() |> String.split("\n")
+    max_n = max(length(left), length(right))
+
+    0..(max_n - 1)//1
+    |> Enum.flat_map(fn index ->
+      a = Enum.at(left, index)
+      b = Enum.at(right, index)
+
+      cond do
+        a == b and a != nil -> ["  " <> a]
+        a != nil and b != nil and a != b -> ["- " <> a, "+ " <> b]
+        a != nil and b == nil -> ["- " <> a]
+        a == nil and b != nil -> ["+ " <> b]
+        true -> []
+      end
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp update_goldens? do
+    System.get_env("TERRA_UPDATE_GOLDENS") in ["1", "true", "TRUE", "yes"]
+  end
+
+  defp normalize_snapshot(text) do
+    text
+    |> String.replace("\r\n", "\n")
+    |> String.replace_suffix("\n", "")
+  end
+
+  defp ensure_trailing_newline(text) do
+    if String.ends_with?(text, "\n"), do: text, else: text <> "\n"
+  end
+
   defp render_view(view, opts) do
     opts =
       opts

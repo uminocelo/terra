@@ -57,6 +57,7 @@ defmodule Terra.MixProject do
         "guides/getting_started.md": [title: "Getting Started"],
         "guides/tutorial.md": [title: "Tutorial"],
         "guides/effects.md": [title: "Effects as data"],
+        "guides/composition.md": [title: "Composition"],
         "README.md": [title: "README"],
         "CHANGELOG.md": [title: "Changelog"]
       ],
@@ -64,13 +65,22 @@ defmodule Terra.MixProject do
         Guides: [
           "guides/getting_started.md",
           "guides/tutorial.md",
-          "guides/effects.md"
+          "guides/effects.md",
+          "guides/composition.md"
         ]
       ],
       groups_for_modules: [
         Runtime: [Terra, Terra.App, Terra.Runtime],
         Terminal: [Terra.Terminal, Terra.Terminal.Capabilities, Terra.Input],
-        View: [Terra.View, Terra.Renderer, Terra.Widget, Terra.Focus, Terra.Theme, Terra.Key],
+        View: [
+          Terra.View,
+          Terra.Renderer,
+          Terra.Widget,
+          Terra.Focus,
+          Terra.Theme,
+          Terra.Key,
+          Terra.Markdown
+        ],
         Test: [Terra.Test]
       ],
       source_url_pattern: "https://github.com/uminocelo/terra/blob/main/%{path}#L%{line}",
