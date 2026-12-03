@@ -466,6 +466,12 @@ end
   (`{:shift, :tab}`) moves backward, and only marked children participate
 - `Terra.Theme` — `%{fg:, bg:, accent:, border:}`; use `fg: :accent` in a style and
   borders pick up `:border`. The default theme resolves every token to nothing
+- `Terra.Key.bind/1` + `match/2` — declare bindings once; reuse for matching and help
+- `Terra.Widget.help_short/1` / `help_full/1` — footer hints and full help from the same map
+- `Terra.Widget.table/2` + `table_event/3` — columns, header, selection
+- `Terra.Widget.filterable_list/2` + `filterable_list_event/2` — fuzzy filter + choose
+- `Terra.Widget.command_palette/2` + `command_palette_event/2` — Ctrl+K / `:` style runner
+  (`{:run, id}`)
 
 Boxes also take a `:title` and a `:border` style (`:single`, `:double`, `:rounded`,
 `:thick`, `:ascii`, or `false`). `examples/todo.exs` uses input + list + focus, and
