@@ -11,6 +11,8 @@ model, commands, layout, widgets and headless tests.
 - [[effects|Effects as data]] is the effects page: `view/1` stays pure,
   `{:read_file, path, msg}` and `{:port, cmd, msg}` run off the view path, and
   the mix test watcher shows the whole pattern.
+- [[composition|Composition]] explains parent-owned nesting: viewport +
+  textarea + list with OutMsgs, and why Terra has no child GenServers.
 
 ## Where to start
 
