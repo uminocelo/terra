@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Install · Learn Terra</title>
+    <meta name="description" content="Install Terra 1.3 for Elixir 1.18+ / OTP 28+ and run your first example." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="install.html">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>Install</h1>
+        <p>
+          Terra targets <strong>Elixir 1.18+</strong> and <strong>OTP 28+</strong>. It ships
+          <strong>no runtime dependencies</strong> — no NIFs, no drivers.
+        </p>
+
+        <h2>Add the dependency</h2>
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>mix.exs</span>
+            <button type="button" class="copy-btn" data-copy="dep">Copy</button>
+          </div>
+          <pre><code id="dep">def deps do
+  [
+    {:terra, "~> 1.3"}
+  ]
+end</code></pre>
+        </div>
+        <p>Then:</p>
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>shell</span>
+            <button type="button" class="copy-btn" data-copy="deps-get">Copy</button>
+          </div>
+          <pre><code id="deps-get">mix deps.get</code></pre>
+        </div>
+
+        <h2>Run an example from the repo</h2>
+        <p>
+          Clone <a href="https://github.com/uminocelo/terra" rel="noopener">uminocelo/terra</a> and
+          try the counter in a real terminal (not inside IEx):
+        </p>
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>shell</span>
+            <button type="button" class="copy-btn" data-copy="counter">Copy</button>
+          </div>
+          <pre><code id="counter">mix run examples/counter.exs</code></pre>
+        </div>
+        <ul>
+          <li><kbd>j</kbd> / <kbd>k</kbd> — change the count</li>
+          <li><kbd>q</kbd> — quit; the shell should accept input normally afterward</li>
+        </ul>
+
+        <h2>Where docs live</h2>
+        <ul>
+          <li>This site — teaching path (you are here)</li>
+          <li><a href="https://hexdocs.pm/terra" rel="noopener">HexDocs</a> — API reference + package guides</li>
+          <li><a href="https://hex.pm/packages/terra" rel="noopener">Hex.pm</a> — package versions</li>
+        </ul>
+
+        <div class="pager">
+          <a href="./"><span>Previous</span>← Overview</a>
+          <a href="./first-app.html"><span>Next</span>First app →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

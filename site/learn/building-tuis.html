@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Building TUIs · Learn Terra</title>
+    <meta name="description" content="Layout, widgets, and focus for structuring CLI/TUI apps with Terra." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="building-tuis.html">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>Building TUIs</h1>
+        <p>
+          Structure screens as <strong>view trees</strong>: stacks, boxes, and parent-owned widgets.
+          There are no nested GenServers for UI — the app owns state; widgets are functions + event
+          helpers.
+        </p>
+
+        <h2>Layout</h2>
+        <ul>
+          <li><code>vstack</code> / <code>hstack</code> — compose children</li>
+          <li><code>box</code> — border, title, padding</li>
+          <li><code>grow</code> / min / max — flex sizing so a log fills space between a fixed sidebar and prompt</li>
+          <li><code>spacer</code> / <code>overlay</code> — push chrome aside or layer modals</li>
+          <li>Text <code>wrap: :word | :hard | :ellipsis</code></li>
+        </ul>
+
+        <h2>Widgets &amp; focus</h2>
+        <p>
+          Lists, progress, spinner, input, viewport, textarea, password, tabs, table, filterable list,
+          command palette, modals — each exposes an <code>*_event</code> helper that returns OutMsgs
+          your <code>update/2</code> pattern-matches.
+        </p>
+        <p>
+          <code>Terra.Focus</code> cycles focus ids from the view tree (Tab / Shift-Tab). Keep focus
+          id in app state; pass <code>focused:</code> into the active widget.
+        </p>
+
+        <h2>A practical CLI shape</h2>
+        <ol>
+          <li>Fixed sidebar or menu (list + focus id)</li>
+          <li>Growing main pane (viewport or custom content)</li>
+          <li>Fixed footer / status bar / prompt</li>
+          <li>Optional overlay for confirmations or a command palette</li>
+        </ol>
+        <p>
+          See <code>examples/todo.exs</code>, <code>examples/menu.exs</code>, and
+          <a href="https://hexdocs.pm/terra/composition.html" rel="noopener">Composition</a> on
+          HexDocs for parent-owned nesting rules.
+        </p>
+
+        <div class="pager">
+          <a href="./the-loop.html"><span>Previous</span>← The loop</a>
+          <a href="./chat-shaped.html"><span>Next</span>Chat-shaped apps →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

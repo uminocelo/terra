@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Learn Terra</title>
+    <meta name="description" content="A short track: install Terra, build a first TUI, then grow into chat-shaped CLI apps." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="index">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>Learn Terra</h1>
+        <p>
+          This track teaches you how to <strong>install</strong> Terra, write a
+          <strong>first TUI</strong>, understand the <strong>Elm loop</strong>, structure
+          <strong>CLI/TUI layouts</strong>, build <strong>chat-shaped</strong> apps with streams,
+          and <strong>test</strong> without a terminal.
+        </p>
+        <p>
+          API reference lives on
+          <a href="https://hexdocs.pm/terra" rel="noopener">HexDocs</a>. Examples live in the repo
+          under <code>examples/</code>.
+        </p>
+        <ol class="track-list">
+          <li>
+            <a href="./install.html">
+              <span class="track-list__n">01</span>
+              <span>
+                <h3>Install</h3>
+                <p>Elixir/OTP requirements, Mix dep, run an example.</p>
+              </span>
+            </a>
+          </li>
+          <li>
+            <a href="./first-app.html">
+              <span class="track-list__n">02</span>
+              <span>
+                <h3>First app</h3>
+                <p>Counter with init / update / view / Terra.run.</p>
+              </span>
+            </a>
+          </li>
+          <li>
+            <a href="./the-loop.html">
+              <span class="track-list__n">03</span>
+              <span>
+                <h3>The loop</h3>
+                <p>Events, commands as data, restore contract.</p>
+              </span>
+            </a>
+          </li>
+          <li>
+            <a href="./building-tuis.html">
+              <span class="track-list__n">04</span>
+              <span>
+                <h3>Building TUIs</h3>
+                <p>Layout, widgets, focus — structure a real CLI.</p>
+              </span>
+            </a>
+          </li>
+          <li>
+            <a href="./chat-shaped.html">
+              <span class="track-list__n">05</span>
+              <span>
+                <h3>Chat-shaped apps</h3>
+                <p>Streams, viewport, textarea — the 1.2 walking skeleton.</p>
+              </span>
+            </a>
+          </li>
+          <li>
+            <a href="./testing.html">
+              <span class="track-list__n">06</span>
+              <span>
+                <h3>Testing</h3>
+                <p>Terra.Test, inject, feed_stream, goldens.</p>
+              </span>
+            </a>
+          </li>
+        </ol>
+        <div class="pager">
+          <span></span>
+          <a href="./install.html"><span>Next</span>Install →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

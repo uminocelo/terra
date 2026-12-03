@@ -20,26 +20,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check out Manto
-        uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          repository: uminocelo/manto
-          path: manto
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
 
-      - uses: erlef/setup-beam@v1
-        with:
-          elixir-version: "1.18"
-          otp-version: "28"
-
-      - name: Build the guides with Manto
-        run: ./scripts/build_guides.sh
-        env:
-          MANTO_DIR: ${{ github.workspace }}/manto
-          OUTPUT_DIR: ${{ github.workspace }}/dist
+      - name: Install and build site
+        working-directory: site
+        run: |
+          npm ci
+          npm run build
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: site/dist
 
   deploy:
     needs: build

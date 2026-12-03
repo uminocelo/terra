@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Testing · Learn Terra</title>
+    <meta name="description" content="Headless Terra.Test, inject, feed_stream, and golden frames." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="testing.html">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>Testing</h1>
+        <p>
+          <code>Terra.Test</code> runs your app headless: no TTY required. Drive keys, read state,
+          render frames, inject messages, and compare goldens in CI.
+        </p>
+
+        <h2>Typical flow</h2>
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>exunit</span>
+            <button type="button" class="copy-btn" data-copy="test-flow">Copy</button>
+          </div>
+          <pre><code id="test-flow">machine = Terra.Test.start(Counter, width: 40, height: 12)
+Terra.Test.send_keys(machine, "j")
+assert Terra.Test.state(machine) == 1
+assert Terra.Test.render(machine) =~ "Count: 1"
+Terra.Test.stop(machine)</code></pre>
+        </div>
+
+        <h2>Streams &amp; inject</h2>
+        <ul>
+          <li><code>Terra.Test.inject/2</code> — same path as <code>Runtime.send/2</code></li>
+          <li><code>Terra.Test.feed_stream/3</code> — simulated <code>{:chunk|:line|:exit}</code> batch</li>
+        </ul>
+        <p>
+          When the app would also start a live Port on Enter, neutralize it in tests with
+          <code>app: [stream_cmd: "true"]</code> (or similar) so Port output cannot race your
+          feed_stream assertions.
+        </p>
+
+        <h2>Goldens</h2>
+        <p>
+          <code>Terra.Test.assert_golden/2</code> compares a frame to a fixture;
+          <code>diff_frames/2</code> prints a readable line diff. Rewrite fixtures with
+          <code>TERRA_UPDATE_GOLDENS=1</code>.
+        </p>
+        <p>
+          Module docs:
+          <a href="https://hexdocs.pm/terra/Terra.Test.html" rel="noopener">Terra.Test</a>.
+        </p>
+
+        <div class="pager">
+          <a href="./chat-shaped.html"><span>Previous</span>← Chat-shaped apps</a>
+          <a href="../"><span>Home</span>Back to landing →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

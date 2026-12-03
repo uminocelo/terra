@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat-shaped apps · Learn Terra</title>
+    <meta name="description" content="Streams, viewport, and textarea — Terra's chat walking skeleton." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="chat-shaped.html">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>Chat-shaped apps</h1>
+        <p>
+          Many agent/CLI tools look like: <strong>sidebar</strong> + <strong>scrolling log</strong> +
+          <strong>prompt</strong> + <strong>streaming reply</strong>. Terra 1.2+ is built for that
+          shape.
+        </p>
+
+        <h2>Run the skeleton</h2>
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>shell</span>
+            <button type="button" class="copy-btn" data-copy="chat">Copy</button>
+          </div>
+          <pre><code id="chat">mix run examples/chat.exs</code></pre>
+        </div>
+        <ul>
+          <li>Tab moves focus between moons, log, and prompt</li>
+          <li>Enter sends; the reply streams from a shell command</li>
+          <li><kbd>c</kbd> cancels a live stream; <kbd>q</kbd> quits</li>
+        </ul>
+
+        <h2>Pieces you will reuse</h2>
+        <ul>
+          <li><code>{:stream, cmd, msg}</code> — chunks / lines / exit with an opaque id</li>
+          <li><code>{:port_write, id, iodata, msg}</code> / <code>{:port_kill, id, msg}</code></li>
+          <li><code>Widget.viewport</code> with stick-to-bottom for the log</li>
+          <li><code>Widget.textarea</code> for multi-line prompts (Shift+Enter newline)</li>
+          <li><code>Terra.Runtime.send/2</code> — inject messages from other processes</li>
+        </ul>
+        <p>
+          In tests, <code>Terra.Test.feed_stream/3</code> simulates stream deliveries without opening
+          a Port.
+        </p>
+
+        <div class="pager">
+          <a href="./building-tuis.html"><span>Previous</span>← Building TUIs</a>
+          <a href="./testing.html"><span>Next</span>Testing →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

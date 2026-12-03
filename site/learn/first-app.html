@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>First app · Learn Terra</title>
+    <meta name="description" content="Build a Terra counter with init, update, view, and Terra.run." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="first-app.html">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>First app</h1>
+        <p>
+          A Terra app is a module with three callbacks. <code>use Terra</code> marks the behaviour
+          and imports layout helpers like <code>text/2</code> and <code>box/2</code>.
+        </p>
+
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>counter</span>
+            <button type="button" class="copy-btn" data-copy="counter-app">Copy</button>
+          </div>
+          <pre><code id="counter-app">defmodule Counter do
+  use Terra
+
+  def init(_opts), do: 0
+
+  def update({:char, "j"}, count), do: count + 1
+  def update({:char, "k"}, count), do: count - 1
+  def update({:char, "q"}, count), do: {:quit, count}
+  def update(_event, count), do: count
+
+  def view(count) do
+    box([
+      text("Count: #{count}"),
+      text("j/k to change, q to quit")
+    ])
+  end
+end
+
+Terra.run(Counter)</code></pre>
+        </div>
+
+        <h2>What each piece does</h2>
+        <ul>
+          <li><strong><code>init/1</code></strong> — called once; return the initial state.</li>
+          <li><strong><code>update/2</code></strong> — every key (and later, every command result). Return the next state, or <code>{:quit, state}</code>.</li>
+          <li><strong><code>view/1</code></strong> — pure. Return a view tree; Terra diffs cells and paints.</li>
+          <li><strong><code>Terra.run/1</code></strong> — owns the terminal until quit.</li>
+        </ul>
+
+        <h2>Run it</h2>
+        <div class="code-block">
+          <div class="code-block__bar">
+            <span>shell</span>
+            <button type="button" class="copy-btn" data-copy="run">Copy</button>
+          </div>
+          <pre><code id="run">mix run examples/counter.exs</code></pre>
+        </div>
+        <p>
+          Prefer splitting the app module into <code>*_app.exs</code> so tests can load it without
+          taking a TTY — that is how the repo examples are organized.
+        </p>
+
+        <div class="pager">
+          <a href="./install.html"><span>Previous</span>← Install</a>
+          <a href="./the-loop.html"><span>Next</span>The loop →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

@@ -56,21 +56,24 @@ and lists failures. `guides/getting_started.md` is the one-page walkthrough,
 streams, and the watcher, and `guides/composition.md` covers parent-owned
 widget nesting (no child GenServers).
 
-The guides are published at <https://uminocelo.github.io/terra> and at
-<https://hexdocs.pm/terra>.
+The teaching site is at <https://uminocelo.github.io/terra> (Learn track + landing).
+API reference and package guides are at <https://hexdocs.pm/terra>.
 
-## Building the guides site
+## Building the GitHub Pages site
 
-The published guides are the output of a [Manto](https://github.com/uminocelo/manto)
-static build, driven from this repo. Clone Manto next to this one and run:
+Pages is a Vite + TypeScript site under `site/` (Three.js hero on the landing
+page). From the repo:
 
 ```bash
-./scripts/build_guides.sh            # writes dist/, reads manto.json
-MANTO_DIR=~/code/manto ./scripts/build_guides.sh
+cd site
+npm install
+npm run dev      # http://localhost:5173/terra/
+npm run build    # writes site/dist
 ```
 
-`.github/workflows/pages.yml` runs the same script on every push to `main` and
-deploys `dist/` to GitHub Pages.
+`.github/workflows/pages.yml` runs `npm ci && npm run build` in `site/` on every
+push to `main` and deploys `site/dist`. The older Manto scripts under `scripts/`
+remain for local experiments but are no longer used by CI.
 
 ## How apps run
 

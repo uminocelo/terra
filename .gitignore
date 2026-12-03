@@ -37,3 +37,7 @@ __pycache__/
 # Local Atlana development plan (keep untracked).
 .plan/
 NEW_FEATURES.md
+
+# Vite site
+/site/node_modules/
+/site/dist/

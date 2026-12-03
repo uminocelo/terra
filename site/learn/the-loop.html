@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The loop · Learn Terra</title>
+    <meta name="description" content="Events, commands as data, and Terra's restore contract." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body data-learn-current="the-loop.html">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <div class="learn-layout">
+      <aside class="learn-nav" data-learn-nav aria-label="Learn chapters"></aside>
+      <main id="main" class="prose">
+        <h1>The loop</h1>
+        <p>
+          Terra follows the Elm architecture: events become messages, <code>update/2</code> returns
+          state (and optional commands), <code>view/1</code> stays pure.
+        </p>
+
+        <h2>Events</h2>
+        <p>
+          Keys arrive as tagged tuples: <code>{:char, "j"}</code>, <code>:enter</code>,
+          <code>{:paste, text}</code>, mouse clicks, resize, and more. Optional
+          <code>event_to_msg/2</code> can map raw events before <code>update/2</code> (focus helpers
+          use this).
+        </p>
+
+        <h2>Commands are data</h2>
+        <p>
+          Return <code>{state, cmd}</code> or <code>{state, [cmd]}</code> from <code>update/2</code>
+          (or <code>init/1</code>). The runtime runs work off the view path and delivers results back
+          into <code>update/2</code>.
+        </p>
+        <ul>
+          <li><code>{:tick, ms, msg}</code> — timer</li>
+          <li><code>{:read_file, path, msg}</code> / <code>{:port, cmd, msg}</code> — one-shot</li>
+          <li><code>{:stream, cmd, msg}</code> — chunked output + exit</li>
+          <li><code>{:batch, cmds}</code> / <code>{:sequence, cmds}</code> / <code>{:task, fun, msg}</code></li>
+        </ul>
+        <p>
+          Deeper guide on HexDocs:
+          <a href="https://hexdocs.pm/terra/effects.html" rel="noopener">Effects as data</a>.
+        </p>
+
+        <h2>Restore contract</h2>
+        <p>
+          On quit, interrupt, or crash, Terra restores cooked mode, shows the cursor, and leaves the
+          alternate screen <strong>before</strong> your process ends. The shell should echo again —
+          that is a product requirement, not a nice-to-have.
+        </p>
+        <p>
+          Try <code>mix run examples/tick.exs</code> and quit with <kbd>q</kbd> or Ctrl+C.
+        </p>
+
+        <div class="pager">
+          <a href="./first-app.html"><span>Previous</span>← First app</a>
+          <a href="./building-tuis.html"><span>Next</span>Building TUIs →</a>
+        </div>
+      </main>
+    </div>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/learn.ts"></script>
+  </body>
+</html>

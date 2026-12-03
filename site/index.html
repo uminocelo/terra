@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Terra — Elm-style TUI for Elixir</title>
+    <meta
+      name="description"
+      content="Zero-dependency Elm-style TUI library for Elixir. Install, learn the loop, and build CLI/TUI apps that always restore the terminal."
+    />
+    <meta property="og:title" content="Terra — Elm-style TUI for Elixir" />
+    <meta
+      property="og:description"
+      content="Teach yourself Terra: install, first app, layout, streams, and tests. Hex 1.3.0."
+    />
+    <meta property="og:url" content="https://uminocelo.github.io/terra/" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+
+    <main id="main">
+      <section class="hero" aria-label="Introduction">
+        <div class="hero__canvas" data-hero-canvas aria-hidden="true"></div>
+        <div class="hero__veil" aria-hidden="true"></div>
+        <div class="hero__content">
+          <p class="hero__eyebrow"><span aria-hidden="true"></span> Hex 1.3.0 · OTP 28+</p>
+          <h1>Terminal UIs that give the shell back</h1>
+          <p class="hero__lead">
+            Terra is a zero-dependency Elm-style TUI library for Elixir.
+            <code>init</code> / <code>update</code> / <code>view</code>, cell-grid diffs, streaming
+            ports, and a restore contract that always returns a usable terminal.
+          </p>
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="./learn/">Start learning</a>
+            <a class="btn btn--ghost" href="https://hexdocs.pm/terra" rel="noopener">API on HexDocs</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="install-title">
+        <div class="section-inner install-panel">
+          <div>
+            <h2 id="install-title">Install in one dep</h2>
+            <p class="section__intro">
+              No NIFs, no port drivers, no widget framework runtime. Add Terra to your Mix project
+              and run the counter example from the repo.
+            </p>
+            <div class="code-block">
+              <div class="code-block__bar">
+                <span>mix.exs</span>
+                <button type="button" class="copy-btn" data-copy="install-snippet">Copy</button>
+              </div>
+              <pre><code id="install-snippet">def deps do
+  [
+    {:terra, "~> 1.3"}
+  ]
+end</code></pre>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>Try it</h3>
+            <p style="color: var(--color-muted); margin-top: 0">
+              From a checkout of the repo:
+            </p>
+            <div class="code-block">
+              <div class="code-block__bar">
+                <span>shell</span>
+                <button type="button" class="copy-btn" data-copy="run-counter">Copy</button>
+              </div>
+              <pre><code id="run-counter">mix run examples/counter.exs</code></pre>
+            </div>
+            <p style="color: var(--color-muted); margin-bottom: 0">
+              <kbd>j</kbd>/<kbd>k</kbd> change the count, <kbd>q</kbd> quits and restores the
+              terminal.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--tight" aria-labelledby="why-title">
+        <div class="section-inner">
+          <h2 id="why-title">Built for real CLI/TUI apps</h2>
+          <p class="section__intro">
+            The same model scales from a counter to chat-shaped shells: parent-owned widgets,
+            effects as data, and headless tests.
+          </p>
+          <div class="grid-3">
+            <article class="card">
+              <h3>Elm loop</h3>
+              <p>
+                State in <code>init</code>, messages in <code>update</code>, pure
+                <code>view</code>. Commands are data — ticks, files, ports, streams, tasks.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Restore contract</h3>
+              <p>
+                Quit, crash, or interrupt: Terra restores cooked mode, cursor, and the main screen
+                before your shell continues.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Test without a TTY</h3>
+              <p>
+                <code>Terra.Test</code> drives keys, injects streams, snapshots frames, and asserts
+                goldens in CI.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="learn-cta-title">
+        <div class="section-inner panel">
+          <h2 id="learn-cta-title">A short Learn path</h2>
+          <p style="color: var(--color-muted)">
+            Install → first app → the loop → layout &amp; widgets → chat-shaped apps → testing.
+            About ten minutes of reading if you already know Elixir.
+          </p>
+          <a class="btn btn--primary" href="./learn/">Open the Learn track</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/landing.ts"></script>
+  </body>
+</html>
