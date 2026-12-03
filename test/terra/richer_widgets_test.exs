@@ -1,7 +1,7 @@
 defmodule Terra.RicherWidgetsTest do
   use ExUnit.Case, async: true
 
-  alias Terra.{Renderer, Widget}
+  alias Terra.{Renderer, View, Widget}
 
   defp text(view, width, height) do
     view |> Renderer.render(width: width, height: height) |> Renderer.to_text()
@@ -14,13 +14,26 @@ defmodule Terra.RicherWidgetsTest do
       assert snapshot =~ "Info"
     end
 
-    test "toast_tick builds a dismiss command and toast_event dismisses" do
+    test "layers under View.overlay without crashing" do
+      base = View.text("main shell........")
+      layer = Widget.toast("ping", level: :success)
+      snapshot = text(View.overlay(base, {layer, [row: 0, col: 0]}), 40, 8)
+      assert snapshot =~ "ping"
+    end
+
+    test "toast_tick builds a dismiss command and toast_event keeps ids" do
       assert Widget.toast_tick(timeout: 1_500, id: :join) ==
                {:tick, 1_500, {:toast_dismiss, :join}}
 
-      assert Widget.toast_event(:esc, %{}) == :dismiss
-      assert Widget.toast_event(:enter, %{}) == :dismiss
-      assert Widget.toast_event({:toast_dismiss, :join}, %{}) == :dismiss
+      assert Widget.toast_tick(timeout: nil, id: :x) ==
+               {:tick, 3_000, {:toast_dismiss, :x}}
+
+      assert Widget.toast_tick(timeout: -5) ==
+               {:tick, 3_000, {:toast_dismiss, :default}}
+
+      assert Widget.toast_event(:esc, %{id: :join}) == {:dismiss, :join}
+      assert Widget.toast_event(:enter, []) == {:dismiss, :default}
+      assert Widget.toast_event({:toast_dismiss, :join}, %{}) == {:dismiss, :join}
       assert Widget.toast_event(:left, %{}) == :ignore
     end
 
@@ -141,6 +154,11 @@ defmodule Terra.RicherWidgetsTest do
       assert text(Widget.sparkline([]), 8, 1) == ""
       snapshot = text(Widget.sparkline([3]), 8, 1)
       assert String.trim(snapshot) != ""
+    end
+
+    test "width 1 resamples multi-point series without crashing" do
+      snapshot = text(Widget.sparkline([1, 4, 2, 8], width: 1), 8, 1)
+      assert String.length(String.trim(snapshot)) == 1
     end
 
     test "renders flat and varying series within width" do
@@ -268,6 +286,31 @@ defmodule Terra.RicherWidgetsTest do
 
       assert Widget.form_validate(fields, %{n: "no"}) == {:error, %{n: "bad"}}
       assert Widget.form_validate(fields, %{n: "ok"}) == {:ok, %{n: "ok"}}
+    end
+
+    test "form :select is a radio alias (inline options, no dropdown)" do
+      fields = [
+        %{
+          id: :provider,
+          label: "Provider",
+          type: :select,
+          options: [{:claude, "Claude"}, {:grok, "Grok"}]
+        }
+      ]
+
+      state = %{
+        fields: fields,
+        values: %{provider: :claude},
+        errors: %{},
+        focus: :provider
+      }
+
+      snapshot = text(Widget.form(state), 40, 8)
+      assert snapshot =~ "(•) Claude"
+      assert snapshot =~ "( ) Grok"
+      refute snapshot =~ "▼"
+
+      assert Widget.form_event(:down, state) == {:change, :provider, :grok}
     end
   end
 

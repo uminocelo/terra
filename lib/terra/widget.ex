@@ -136,7 +136,8 @@ defmodule Terra.Widget do
 
   Toast is a compact view for `View.overlay/3`; the parent owns the queue and
   schedules `toast_tick/1` (`{:tick, ms, {:toast_dismiss, id}}`). `toast_event/2`
-  returns `:dismiss` on Escape/Enter or a dismiss tick message.
+  returns `{:dismiss, id}` (id from the tick, or from state `:id` / `:default`
+  on Escape/Enter).
 
   ## Tree / sparkline
 
@@ -159,6 +160,8 @@ defmodule Terra.Widget do
 
   Checkbox / radio / select emit OutMsgs; `form_event/2` routes by focused field
   and validates on submit (`{:submit, values}` or `{:invalid, errors, focus}`).
+  Inside a form, `:select` is an alias of `:radio` (inline options, no open/close);
+  use standalone `select/2` for dropdown UX.
 
   ## File picker
 
@@ -1049,7 +1052,7 @@ defmodule Terra.Widget do
   - `:title` — optional title above the message
 
   Parent owns the visible toast queue. Schedule dismiss with `toast_tick/1`, or
-  handle `:dismiss` from `toast_event/2` on Escape/Enter.
+  handle `{:dismiss, id}` from `toast_event/2` on Escape/Enter.
   """
   @spec toast(binary, keyword) :: View.t()
   def toast(message, opts \\ []) when is_binary(message) and is_list(opts) do
@@ -1070,28 +1073,32 @@ defmodule Terra.Widget do
   @doc """
   Builds the tick command that dismisses a toast after `:timeout` ms.
 
-  Returns `{:tick, timeout, {:toast_dismiss, id}}`. Include it in the command
-  list when showing a toast; in `update/2`, remove that toast when the message
-  arrives. `toast_event/2` also treats `{:toast_dismiss, id}` as `:dismiss`.
+  Returns `{:tick, timeout, {:toast_dismiss, id}}`. Non-integer or negative
+  `:timeout` values fall back to `3000` so the command never carries `nil`.
+  Include it in the command list when showing a toast; in `update/2`, remove
+  that toast when the message arrives (or via `toast_event/2` → `{:dismiss, id}`).
   """
   @spec toast_tick(keyword) :: {:tick, non_neg_integer, {:toast_dismiss, term}}
   def toast_tick(opts \\ []) when is_list(opts) do
-    timeout = Keyword.get(opts, :timeout, 3_000) |> max(0)
+    timeout = toast_timeout(Keyword.get(opts, :timeout, 3_000))
     id = Keyword.get(opts, :id, :default)
     {:tick, timeout, {:toast_dismiss, id}}
   end
 
   @doc """
-  Turns a toast dismiss event into `:dismiss` or `:ignore`.
+  Turns a toast dismiss event into `{:dismiss, id}` or `:ignore`.
 
-  Accepts Escape, Enter, or `{:toast_dismiss, id}` (from `toast_tick/1`). `state`
-  is optional and unused; pass a map when you want to keep the call site uniform.
+  Accepts Escape, Enter, or `{:toast_dismiss, id}` (from `toast_tick/1`). For
+  key dismiss, `id` comes from `state[:id]` / keyword `:id` (default `:default`).
+  Tick dismiss preserves the id from the message.
   """
-  @spec toast_event(term, map | keyword) :: :dismiss | :ignore
-  def toast_event(event, _state \\ %{})
+  @spec toast_event(term, map | keyword) :: {:dismiss, term} | :ignore
+  def toast_event(event, state \\ %{})
 
-  def toast_event(event, _state) when event in [:esc, :enter], do: :dismiss
-  def toast_event({:toast_dismiss, _id}, _state), do: :dismiss
+  def toast_event(event, state) when event in [:esc, :enter],
+    do: {:dismiss, toast_state_id(state)}
+
+  def toast_event({:toast_dismiss, id}, _state), do: {:dismiss, id}
   def toast_event(_event, _state), do: :ignore
 
   @doc """
@@ -1508,7 +1515,9 @@ defmodule Terra.Widget do
   Pass a state map (or keyword) with:
 
   - `:fields` — list of `%{id:, label:, type:}` where `type` is `:checkbox`,
-    `:radio`, `:select`, or `:input` (default)
+    `:radio`, `:select`, or `:input` (default). **`:select` is a radio alias**
+    inside forms (inline options, arrows change the value). Use standalone
+    `select/2` when you need open/close dropdown behaviour.
   - `:values` — `%{field_id => value}`
   - `:errors` — `%{field_id => message}`
   - `:focus` — id of the focused field
@@ -1659,7 +1668,7 @@ defmodule Terra.Widget do
   - `{:move, index}` for up/down (and `k`/`j`)
   - `{:enter_dir, entry}` when Enter/right on a directory
   - `{:select, entry}` when Enter on a file
-  - `{:up_dir}` on left / backspace / `-`
+  - `:up_dir` on left / backspace / `-`
   - `:cancel` on Escape
   - `:ignore` otherwise
 
@@ -2186,6 +2195,13 @@ defmodule Terra.Widget do
   defp toast_style(:warn), do: [fg: :yellow]
   defp toast_style(:error), do: [fg: :red]
 
+  defp toast_timeout(n) when is_integer(n) and n >= 0, do: n
+  defp toast_timeout(_other), do: 3_000
+
+  defp toast_state_id(state) when is_map(state), do: Map.get(state, :id, :default)
+  defp toast_state_id(state) when is_list(state), do: Keyword.get(state, :id, :default)
+  defp toast_state_id(_other), do: :default
+
   defp badge_style(opts) do
     case Keyword.get(opts, :style) do
       style when is_list(style) ->
@@ -2324,6 +2340,9 @@ defmodule Terra.Widget do
       count == 0 ->
         []
 
+      width == 1 ->
+        [List.last(values)]
+
       count <= width ->
         values
 
@@ -2434,10 +2453,9 @@ defmodule Terra.Widget do
     radio(options, selected: selected, focused: focused?)
   end
 
+  # Form `:select` is a documented radio alias (no open/close state).
   defp form_render_control(:select, field, value, focused?) do
-    options = form_field_options(field)
-    selected = form_option_index(options, value)
-    select(options, selected: selected, open: false, focused: focused?)
+    form_render_control(:radio, field, value, focused?)
   end
 
   defp form_render_control(_input, _field, value, focused?) do
@@ -2528,17 +2546,7 @@ defmodule Terra.Widget do
               :ignore -> :ignore
             end
 
-          :radio ->
-            options = form_field_options(field)
-            selected = form_option_index(options, value)
-
-            case radio_event(event, selected, length(options)) do
-              {:select, index} -> {:change, id, form_option_value(Enum.at(options, index))}
-              {:chosen, index} -> {:change, id, form_option_value(Enum.at(options, index))}
-              :ignore -> :ignore
-            end
-
-          :select ->
+          type when type in [:radio, :select] ->
             options = form_field_options(field)
             selected = form_option_index(options, value)
 

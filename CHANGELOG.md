@@ -6,7 +6,7 @@
 
 - **Richer widgets** (US-13, Later / 1.4+):
   - `Widget.toast/2`, `toast_tick/1`, `toast_event/2` — overlay-friendly notifications
-    with parent-owned queue and timeout dismiss.
+    with parent-owned queue; dismiss OutMsg is `{:dismiss, id}` (timeout coerced).
   - `Widget.badge/1` (`tag/1` / `pill/1` aliases), `paginator/2` + `paginator_event/3`,
     `timer/2` / `stopwatch/2` + `timer_format/2`.
   - `Widget.tree/2` + `tree_event/2` — expand/collapse, keyboard selection, empty state.
