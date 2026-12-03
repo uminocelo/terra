@@ -57,7 +57,9 @@ defmodule Terra.Input do
             monitor: nil,
             reader: nil,
             timer: nil,
-            buffer: ""
+            buffer: "",
+            paused?: false,
+            read?: true
 
   @doc "Like `parse/2`, on the pure parser."
   @spec parse(binary, keyword) :: {[event], binary}
@@ -93,24 +95,53 @@ defmodule Terra.Input do
     GenServer.stop(pid, :normal)
   end
 
+  @doc """
+  Stops the stdin reader loop so an external program can own the TTY.
+
+  Does not emit `:closed`. Pair with `resume/1` after the program exits.
+  """
+  @spec pause(GenServer.server()) :: :ok
+  def pause(pid), do: GenServer.call(pid, :pause)
+
+  @doc "Restarts the stdin reader after `pause/1`."
+  @spec resume(GenServer.server()) :: :ok
+  def resume(pid), do: GenServer.call(pid, :resume)
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
 
     owner = Keyword.get(opts, :owner, self())
     backend = Keyword.get(opts, :backend, Terra.Input.TTY)
+    read? = Keyword.get(opts, :read, true)
 
     state = %__MODULE__{
       owner: owner,
       backend: backend,
       flush_ms: Keyword.get(opts, :flush_ms, @default_flush_ms),
       read_timeout: Keyword.get(opts, :read_timeout, @default_read_timeout),
-      monitor: if(is_pid(owner), do: Process.monitor(owner))
+      monitor: if(is_pid(owner), do: Process.monitor(owner)),
+      read?: read?
     }
 
-    state = if Keyword.get(opts, :read, true), do: start_reader(state), else: state
+    state = if read?, do: start_reader(state), else: state
 
     {:ok, state}
+  end
+
+  @impl true
+  def handle_call(:pause, _from, state) do
+    state = stop_reader(state)
+    {:reply, :ok, %{state | paused?: true}}
+  end
+
+  def handle_call(:resume, _from, %__MODULE__{paused?: true, read?: true} = state) do
+    state = start_reader(%{state | paused?: false})
+    {:reply, :ok, state}
+  end
+
+  def handle_call(:resume, _from, state) do
+    {:reply, :ok, %{state | paused?: false}}
   end
 
   @impl true
@@ -160,6 +191,8 @@ defmodule Terra.Input do
     :ok
   end
 
+  defp start_reader(%__MODULE__{reader: pid} = state) when is_pid(pid), do: state
+
   defp start_reader(state) do
     server = self()
     backend = state.backend
@@ -171,6 +204,13 @@ defmodule Terra.Input do
       end)
 
     %{state | reader: reader}
+  end
+
+  defp stop_reader(%__MODULE__{reader: nil} = state), do: state
+
+  defp stop_reader(%__MODULE__{reader: pid} = state) do
+    Process.exit(pid, :kill)
+    %{state | reader: nil}
   end
 
   defp reader_loop(server, backend, timeout) do

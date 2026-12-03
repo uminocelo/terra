@@ -68,4 +68,69 @@ defmodule Terra.MarkdownTest do
   test "to_view returns a vstack view tuple" do
     assert {:vstack, _children, _opts} = Markdown.to_view("# A\n\nB")
   end
+
+  describe "syntax highlighting" do
+    test "elixir fence gets keyword token styles" do
+      source = """
+      ```elixir
+      def hello, do: :ok
+      ```
+      """
+
+      view = Markdown.to_view(source)
+      assert {:vstack, [box], _} = view
+      assert {:box, code_stack, _} = box
+      assert {:vstack, lines, _} = code_stack
+
+      spans =
+        lines
+        |> Enum.flat_map(fn
+          {:text, parts, _} when is_list(parts) -> parts
+          _other -> []
+        end)
+
+      assert Enum.any?(spans, fn {text, style} -> text == "def" and style[:bold] == true end)
+      assert Enum.any?(spans, fn {text, style} -> text == ":ok" and style[:fg] == :magenta end)
+      assert text(view, 40, 6) =~ "hello"
+    end
+
+    test "json fence styles keys and literals" do
+      spans = Terra.Markdown.Highlight.tokens("json", ~s({"a": true}))
+      assert Enum.any?(spans, fn {t, s} -> t =~ "\"a\"" and s[:fg] == :cyan end)
+      assert Enum.any?(spans, fn {t, s} -> t == "true" and s[:fg] == :magenta end)
+    end
+
+    test "unknown language falls back to plain styled code" do
+      spans = Terra.Markdown.Highlight.tokens("ruby", "puts 1")
+      assert spans == [{"puts 1", [fg: :green]}]
+    end
+
+    test "empty fence renders without crashing" do
+      source = """
+      ```elixir
+      ```
+      """
+
+      snapshot = text(Markdown.to_view(source), 20, 4)
+      assert is_binary(snapshot)
+    end
+
+    test "lexer hook replaces built-in highlighting" do
+      lexer = fn lang, code ->
+        assert lang == "elixir"
+        [{code, [fg: :red, bold: true]}]
+      end
+
+      source = """
+      ```elixir
+      x = 1
+      ```
+      """
+
+      view = Markdown.to_view(source, lexer: lexer)
+      assert {:vstack, [box], _} = view
+      assert {:box, {:vstack, [line], _}, _} = box
+      assert {:text, [{"x = 1", [fg: :red, bold: true]}], _} = line
+    end
+  end
 end
