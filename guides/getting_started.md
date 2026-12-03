@@ -12,7 +12,7 @@ cell-grid diffs, restore on every exit. OTP 28+.
 ```elixir
 def deps do
   [
-    {:terra, "~> 1.1"}
+    {:terra, "~> 1.3"}
   ]
 end
 ```
@@ -159,4 +159,4 @@ After each path: cooked mode, visible cursor, main screen. If a callback raises,
 Terra restores first and then lets the original error surface; it is never
 swallowed.
 
-[![Ctrl+C leaves a shell that can echo](../docs/restore.gif)](../docs/restore.gif)
+[![Ctrl+C leaves a shell that can echo](docs/restore.gif)](docs/restore.gif)

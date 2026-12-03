@@ -2,9 +2,33 @@
 
 ## Unreleased
 
+## 1.3.0
+
+Ships Terra 1.2 (chat-capable MVP) and Terra 1.3 (app shell) together — first
+Hex release after 1.1.2.
+
 ### Added
 
-- **Terra 1.3 app chrome** (US-9):
+- **Goldens, composition, Markdown** (US-12):
+  - `Terra.Test.assert_golden/2-3` and `diff_frames/2`; rewrite fixtures with
+    `TERRA_UPDATE_GOLDENS=1`.
+  - `guides/composition.md` — parent-owned widget nesting (no child GenServers).
+  - `Terra.Markdown.to_view/1` — headings, emphasis, lists, quotes, fenced code
+    → View tree (zero-dependency subset).
+
+- **Key map and pickers** (US-10):
+  - `Terra.Key` bindings helper.
+  - Widgets: `help` / `help_short`, `table`, `filterable_list`, `command_palette`
+    with documented OutMsgs (parent-owned).
+
+- **Terminal polish** (US-11):
+  - `Terra.Terminal.Capabilities` from `COLORTERM` / `TERM` / `TERM_PROGRAM` /
+    `COLORFGBG`.
+  - Style RGB `{r,g,b}` with downsample to 256 / 16 / mono; `Theme.adaptive/2`
+    and `resolve_style/3`.
+  - `Terminal.copy/1` (OSC 52); `Terra.log_to_file/1` (file Logger).
+
+- **App chrome** (US-9):
   - `View.spacer/1` — zero-size grow child for pushing siblings in stacks.
   - `View.overlay/3` — base + absolute layers (later placements paint on top);
     measure equals the base; layer rects fill opaque before place.
@@ -21,12 +45,7 @@
   - `Terra.Terminal.ANSI.mouse_tracking/1`; viewport wheel scrolls via
     `Widget.viewport_event/3`.
 
-### Changed
-
-- Shift-Tab now emits `{:shift, :tab}` (was `{:ctrl, :tab}`). `Terra.Focus`
-  still accepts `{:ctrl, :tab}` as a compatibility alias.
-
-- **Terra 1.3 effects foundation** (US-7):
+- **Effects foundation** (US-7):
   - `{:batch, [cmd]}` and `{:sequence, [cmd]}` (nested lists flatten; sequence
     waits for one-shot results / stream exit; nested batch waits for all children).
   - `{:task, fun, msg}` — run a 0-arity function off the view path; delivers
@@ -34,7 +53,7 @@
   - Runtime option `:coalesce_ms` — optional render coalescing (off by default);
     `Terra.Test.paint_count/1` for assertions.
 
-- **Terra 1.2 chat-capable stack** (MVP walking skeleton):
+- **Chat-capable stack** (Terra 1.2 MVP):
   - `{:stream, cmd, msg}` / opts with `line: true`; `{:port_write, id, iodata, msg}`;
     `{:port_kill, id, msg}` (`{:port, …}` unchanged).
   - `Terra.Runtime.send/2` and `Terra.Test.inject/2` / `feed_stream/3`.
@@ -42,6 +61,11 @@
   - Flex `:grow` / min/max and text `wrap: :word|:hard|:ellipsis`.
   - Widgets: viewport (stick-to-bottom), textarea, password; styled `text/1` spans.
   - `examples/chat.exs` — sidebar + scrolling log + prompt + streaming reply.
+
+### Changed
+
+- Shift-Tab now emits `{:shift, :tab}` (was `{:ctrl, :tab}`). `Terra.Focus`
+  still accepts `{:ctrl, :tab}` as a compatibility alias.
 
 ## 1.1.0
 

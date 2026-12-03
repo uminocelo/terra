@@ -6,7 +6,7 @@
 
 A zero-dependency TUI library for Elixir built around an Elm-style `init` / `update` / `view` loop that always gives your terminal back.
 
-**Status:** version `1.1.1` (1.2 chat-capable features on `main`). The terminal layer, input parser, renderer, run loop, headless test helpers, differential painting, widgets, focus and themes are in place. `update/2` can return file, port, and **streaming** commands; layout supports flex grow and text wrap; chat widgets include viewport, textarea, and password.
+**Status:** Hex `1.3.0` — Terra 1.2 chat-capable MVP plus Terra 1.3 app shell (effects, mouse/modifiers, chrome, pickers, terminal polish, goldens/Markdown). The terminal layer, input parser, renderer, run loop, headless test helpers, differential painting, widgets, focus and themes are in place. `update/2` can return file, port, **streaming**, batch/sequence, and task commands; layout supports flex grow, wrap, spacer, and overlay; chat widgets include viewport, textarea, password, table, and command palette.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ Terra ships no runtime dependencies: no NIFs, no port drivers, no widget framewo
 ```elixir
 def deps do
   [
-    {:terra, "~> 1.1"}
+    {:terra, "~> 1.3"}
   ]
 end
 ```

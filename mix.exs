@@ -4,7 +4,7 @@ defmodule Terra.MixProject do
   def project do
     [
       app: :terra,
-      version: "1.1.2",
+      version: "1.3.0",
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -41,6 +41,7 @@ defmodule Terra.MixProject do
       files: [
         "lib",
         "guides",
+        "docs/restore.gif",
         "mix.exs",
         ".formatter.exs",
         "README.md",
@@ -83,6 +84,7 @@ defmodule Terra.MixProject do
         ],
         Test: [Terra.Test]
       ],
+      assets: %{"docs" => "docs"},
       source_url_pattern: "https://github.com/uminocelo/terra/blob/main/%{path}#L%{line}",
       formatters: ["html"]
     ]
