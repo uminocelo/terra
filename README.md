@@ -6,7 +6,7 @@
 
 A zero-dependency TUI library for Elixir built around an Elm-style `init` / `update` / `view` loop that always gives your terminal back.
 
-**Status:** Hex `1.4.0` — Terra 1.2 chat-capable MVP, Terra 1.3 app shell (effects, mouse/modifiers, chrome, pickers, terminal polish, goldens/Markdown), and Terra 1.4 Later polish: richer widgets (toast, badge, paginator, timer, tree, sparkline, form controls, file picker — parent-owned) plus terminal DX (inline `screen: :inline`, `$EDITOR`/`{:exec,…}` / `{:suspend,…}`, Kitty keyboard opt-in, cursor shape / OSC 2 title, Markdown fence highlighting). The terminal layer, input parser, renderer, run loop, headless test helpers, differential painting, widgets, focus and themes are in place. `update/2` can return file, port, **streaming**, batch/sequence, task, exec, and suspend commands; layout supports flex grow, wrap, spacer, and overlay; chat widgets include viewport, textarea, password, table, and command palette.
+**Status:** Hex `1.5.0` — Terra 1.2 chat-capable MVP, Terra 1.3 app shell (effects, mouse/modifiers, chrome, pickers, terminal polish, goldens/Markdown), Terra 1.4 Later polish (richer widgets + terminal DX), and Terra 1.5 Later+: anchored `Widget.popup` / `View.resolve_placement` for context menus and floating panels. The terminal layer, input parser, renderer, run loop, headless test helpers, differential painting, widgets, focus and themes are in place. `update/2` can return file, port, **streaming**, batch/sequence, task, exec, and suspend commands; layout supports flex grow, wrap, spacer, and overlay; chat widgets include viewport, textarea, password, table, command palette, and popup.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ Terra ships no runtime dependencies: no NIFs, no port drivers, no widget framewo
 ```elixir
 def deps do
   [
-    {:terra, "~> 1.4"}
+    {:terra, "~> 1.5"}
   ]
 end
 ```

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 1.5.0
+
+Terra 1.5 Later+ — anchored popup / popover (US-15).
+
+### Added
+
+- **Anchored popup** (US-15):
+  - `View.resolve_placement/2` and overlay layer opts `:anchor`, `:placement`
+    (`:below` / `:above` / `:start` / `:end` / `:center`), `:offset`, `:clamp`.
+    Absolute `:row`/`:col` keep pre-1.5 clip-at-edge behaviour (clamp defaults
+    on only when `:anchor` is set).
+  - `Widget.popup/2` (`:panel` | `:menu`) and `popup_event/2` — `:dismiss`,
+    `{:cursor, n}`, `{:select, id}`, outside-click dismiss when `state.rect`
+    and mouse click coords are present.
+  - Composition guide recipe; `examples/popup.exs` / `popup_app.exs` with
+    headless coverage.
+
 ## 1.4.0
 
 Terra 1.4 Later polish — richer widgets (US-13) and terminal DX (US-14).

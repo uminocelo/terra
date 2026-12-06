@@ -12,7 +12,7 @@ cell-grid diffs, restore on every exit. OTP 28+.
 ```elixir
 def deps do
   [
-    {:terra, "~> 1.4"}
+    {:terra, "~> 1.5"}
   ]
 end
 ```
