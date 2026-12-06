@@ -111,14 +111,56 @@ end
 | Multiline prompt | `draft`, `cursor` | `Widget.textarea` / `textarea_event` |
 | Sidebar roster | `selected`, items | `Widget.list` / `list_event` |
 | Tabs / modal / palette | open flag + selection | `Widget.tabs`, `modal`, `command_palette` |
+| Popup / popover | `open?`, cursor, optional rect | `Widget.popup` / `popup_event` + overlay `:anchor` |
 | Toast queue | list of `{id, message, level}` + ticks | `Widget.toast` / `toast_tick` / `toast_event` |
 | Tree (channels → moons) | `expanded` MapSet + selected id | `Widget.tree` / `tree_event` |
 | Setup wizard | field values, errors, focus | `Widget.form` / `form_event` / `form_validate` |
 | Attach file | `cwd`, entry list, selected | `Widget.file_picker` / `file_picker_event` |
 | Badge / pages / timer / spark | label, page index, elapsed ms, series | `badge`, `paginator`, `timer`, `sparkline` |
 
-Use `View.overlay/3` to layer a modal, command palette, or toast over the main shell.
-Use `Terra.Key` so the same binding list drives matching and help.
+Use `View.overlay/3` to layer a modal, command palette, popup, or toast over the
+main shell. Use `Terra.Key` so the same binding list drives matching and help.
+
+### Modal vs toast vs popup vs palette
+
+| Widget | Role | Placement |
+| --- | --- | --- |
+| `modal` | Blocking confirm / prompt / error | Absolute `:row`/`:col` (often centered) |
+| `toast` | Transient notice with timeout | Absolute corner / edge |
+| `popup` | Anchored panel or context menu | `:anchor` + `:placement` via `resolve_placement/2` |
+| `command_palette` | Fuzzy command runner | Absolute (typically top-center) |
+
+Popup does not replace the others: it is the anchored/generic case. The parent
+still owns `open?` and menu cursor; call `popup_event/2` only while open.
+
+### Anchored popup recipe
+
+```elixir
+shell = hstack([box(sidebar, width: 18), box(log, grow: 1)])
+
+if state.menu_open? do
+  menu =
+    Widget.popup(state.actions,
+      kind: :menu,
+      cursor: state.menu_cursor,
+      title: "Actions"
+    )
+
+  overlay(shell, [
+    {menu,
+     anchor: %{row: state.selected + 1, col: 0, width: 18, height: 1},
+     placement: :below,
+     clamp: true}
+  ])
+else
+  shell
+end
+```
+
+In `update/2`, route keys to `Widget.popup_event/2` while `menu_open?` is true:
+`:dismiss` closes, `{:cursor, n}` moves, `{:select, id}` applies the action and
+closes. Outside-click dismiss works when you pass `rect: {row, col, w, h}` in
+the event state and the runtime delivers `{:mouse, :click, …}` coords.
 
 ### Later widgets (US-13)
 
@@ -133,6 +175,10 @@ that need a listing use `{:read_file, …}` / port commands after a pick.
 `examples/chat.exs` / `examples/chat_app.exs` is the Terra 1.2 walking skeleton:
 flex sidebar + viewport log + textarea prompt + streaming port. Headless
 coverage lives in `test/terra/chat_example_test.exs`.
+
+`examples/popup.exs` / `examples/popup_app.exs` shows an anchored context menu
+over a sidebar (`m` / Enter open, Esc dismiss, Enter select → log). Headless
+coverage: `test/terra/popup_example_test.exs`.
 
 ## What not to do
 
