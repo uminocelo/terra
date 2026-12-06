@@ -92,6 +92,19 @@ defmodule Terra.Widget do
   `{:submit, value}` | `:cancel`; error → `:dismiss`. Wrap with `View.overlay/3`
   and layer `:row`/`:col` to center over the main UI.
 
+  ## Popup / popover
+
+      Terra.Widget.popup("Details", kind: :panel, title: "Info")
+      Terra.Widget.popup(items, kind: :menu, cursor: n, title: "Actions")
+      Terra.Widget.popup_event(event, %{kind: :menu, items: items, cursor: n})
+
+  Anchored floating panel or menu. Compose with `View.overlay/3` using layer
+  `:anchor` / `:placement` (see `View.resolve_placement/2`). Parent owns
+  `open?` / cursor. OutMsgs: `:dismiss`, `{:cursor, n}`, `{:select, id}`,
+  `:ignore`. Outside-click dismiss when `state.rect` is `{row,col,w,h}` and the
+  event is `{:mouse, :click, button, row, col}` outside that rect. `:arrow`
+  defaults to `:none` (no edge glyph in v1).
+
   ## Help (from `Terra.Key` bindings)
 
       Terra.Widget.help_short(bindings)
@@ -193,6 +206,7 @@ defmodule Terra.Widget do
   @radio_on "(•)"
   @radio_off "( )"
   @dir_marker "/"
+  @popup_empty "(empty)"
 
   @doc """
   Renders a list, highlighting `:selected`.
@@ -824,6 +838,69 @@ defmodule Terra.Widget do
       :prompt -> prompt_event(event, state)
       :error -> error_event(event)
       _other -> :ignore
+    end
+  end
+
+  @doc """
+  Renders a bordered popup panel or menu for `View.overlay/3`.
+
+  Options:
+
+  - `:kind` — `:panel` (default) or `:menu`
+  - `:title`, `:border` (default `:rounded`), `:padding` (default 1)
+  - `:width` / `:height` — optional box size hints
+  - `:items` — for `:menu`: `[{id, label}]` or `[label]` (plain labels use the
+    label as id). When `:kind` is `:menu` and the first argument is a list, it
+    is treated as items unless `:items` is set
+  - `:cursor` — highlighted menu index (default 0)
+  - `:hint` — optional dim footer line
+  - `:arrow` — `:none` (default; no edge glyph in v1), or `:top` / `:bottom` /
+    `:start` / `:end` (reserved)
+
+  Empty menus render `"(empty)"`. Parent owns open/cursor state and places the
+  view with overlay `:anchor` / `:placement`.
+  """
+  @spec popup(term, keyword) :: View.t()
+  def popup(body, opts \\ [])
+
+  def popup(body, opts) when is_list(opts) do
+    kind = Keyword.get(opts, :kind, :panel)
+
+    case kind do
+      :menu -> popup_menu(body, opts)
+      _panel -> popup_panel(body, opts)
+    end
+  end
+
+  @doc """
+  Turns a popup event into a documented value for the parent.
+
+  `state` needs at least `:kind`. Menus also need `:items` and `:cursor`.
+  Optional `:rect` `{row, col, width, height}` enables outside-click `:dismiss`
+  for `{:mouse, :click, button, row, col}` events.
+
+  - Panel: Escape or Enter → `:dismiss`
+  - Menu: `:up` / `:down` (and `k` / `j`) → `{:cursor, n}` clamped, no wrap;
+    Enter → `{:select, id}`; Escape → `:dismiss`
+  - Either: outside click with `:rect` → `:dismiss`
+  - Other → `:ignore`
+  """
+  @spec popup_event(Terra.event(), map) ::
+          :dismiss
+          | {:cursor, non_neg_integer}
+          | {:select, term}
+          | :ignore
+  def popup_event(event, state) when is_map(state) do
+    case popup_outside_click(event, state) do
+      :dismiss ->
+        :dismiss
+
+      :continue ->
+        case Map.get(state, :kind, :panel) do
+          :menu -> popup_menu_event(event, state)
+          :panel -> popup_panel_event(event)
+          _other -> :ignore
+        end
     end
   end
 
@@ -2069,6 +2146,119 @@ defmodule Terra.Widget do
 
   defp error_event(event) when event in [:enter, :esc], do: :dismiss
   defp error_event(_event), do: :ignore
+
+  defp popup_panel(body, opts) when is_binary(body) do
+    popup_box(View.text(body), opts)
+  end
+
+  defp popup_panel(body, opts) when is_tuple(body) do
+    popup_box(body, opts)
+  end
+
+  defp popup_panel(_body, opts), do: popup_box(View.text(""), opts)
+
+  defp popup_menu(body, opts) do
+    items = popup_items(body, opts)
+    cursor = Keyword.get(opts, :cursor, 0) || 0
+
+    content =
+      case items do
+        [] ->
+          View.text(@popup_empty, dim: true)
+
+        _items ->
+          list(Enum.map(items, fn {_id, label} -> label end),
+            selected: clamp(cursor, max(length(items) - 1, 0)),
+            focused: true
+          )
+      end
+
+    popup_box(content, opts)
+  end
+
+  defp popup_box(content, opts) do
+    title = Keyword.get(opts, :title)
+    border = Keyword.get(opts, :border, :rounded)
+    padding = Keyword.get(opts, :padding, 1)
+    hint = Keyword.get(opts, :hint)
+    # :arrow reserved; default :none skips edge glyphs in v1.
+    _arrow = Keyword.get(opts, :arrow, :none)
+
+    inner =
+      case hint do
+        nil -> content
+        hint when is_binary(hint) -> View.vstack([content, View.text(hint, dim: true)])
+        hint -> View.vstack([content, hint])
+      end
+
+    box_opts =
+      [border: border, padding: padding]
+      |> maybe_put(:title, title)
+      |> maybe_put(:width, Keyword.get(opts, :width))
+      |> maybe_put(:height, Keyword.get(opts, :height))
+
+    View.box(inner, box_opts)
+  end
+
+  defp maybe_put(opts, _key, nil), do: opts
+  defp maybe_put(opts, key, value), do: Keyword.put(opts, key, value)
+
+  defp popup_items(body, opts) do
+    raw =
+      cond do
+        Keyword.has_key?(opts, :items) -> Keyword.get(opts, :items) || []
+        is_list(body) -> body
+        true -> []
+      end
+
+    Enum.map(raw, &popup_item/1)
+  end
+
+  defp popup_item({id, label}), do: {id, to_string(label)}
+  defp popup_item(%{id: id, label: label}), do: {id, to_string(label)}
+  defp popup_item(%{id: id}), do: {id, to_string(id)}
+  defp popup_item(label) when is_binary(label), do: {label, label}
+  defp popup_item(other), do: {other, to_string(other)}
+
+  defp popup_panel_event(event) when event in [:esc, :enter], do: :dismiss
+  defp popup_panel_event(_event), do: :ignore
+
+  defp popup_menu_event(event, state) do
+    items = Enum.map(Map.get(state, :items, []), &popup_item/1)
+    cursor = Map.get(state, :cursor, 0) || 0
+    count = length(items)
+
+    cond do
+      event in [:up, {:char, "k"}] and count > 0 ->
+        {:cursor, clamp(cursor - 1, count - 1)}
+
+      event in [:down, {:char, "j"}] and count > 0 ->
+        {:cursor, clamp(cursor + 1, count - 1)}
+
+      event == :enter and count > 0 ->
+        index = clamp(cursor, count - 1)
+        {id, _label} = Enum.at(items, index)
+        {:select, id}
+
+      event == :esc ->
+        :dismiss
+
+      true ->
+        :ignore
+    end
+  end
+
+  defp popup_outside_click({:mouse, :click, _button, row, col}, %{rect: {r, c, w, h}})
+       when is_integer(row) and is_integer(col) and is_integer(r) and is_integer(c) and
+              is_integer(w) and is_integer(h) do
+    if row < r or row >= r + h or col < c or col >= c + w do
+      :dismiss
+    else
+      :continue
+    end
+  end
+
+  defp popup_outside_click(_event, _state), do: :continue
 
   defp table_columns(_rows, columns) when is_list(columns) and columns != [] do
     columns

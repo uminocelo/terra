@@ -557,5 +557,134 @@ defmodule Terra.ViewTest do
       view = View.overlay(View.text("AAAA"), View.text("B"), row: 0, col: 2)
       assert Terra.Test.render(view, width: 4, height: 1) == "AABA"
     end
+
+    test "anchor placement opts on overlay/3 position a bare layer" do
+      anchor = %{row: 0, col: 0, width: 2, height: 1}
+      view = View.overlay(View.text("AAAA"), View.text("B"), anchor: anchor, placement: :end)
+      assert Terra.Test.render(view, width: 4, height: 1) == "AABA"
+    end
+
+    test "anchored layer via {view, opts} places below the anchor" do
+      base = View.vstack([View.text("........"), View.text("........"), View.text("........")])
+      layer = View.text("XX")
+      anchor = %{row: 0, col: 1, width: 2, height: 1}
+
+      view =
+        View.overlay(base, [
+          {layer, [anchor: anchor, placement: :below, clamp: true]}
+        ])
+
+      assert Terra.Test.render(view, width: 8, height: 3) == "........\n.XX.....\n........"
+    end
+
+    test "absolute row/col near the edge clips instead of moving the layer" do
+      base =
+        View.vstack([View.text("1111"), View.text("2222"), View.text("3333"), View.text("4444")])
+
+      layer = View.vstack([View.text("AAA"), View.text("BBB"), View.text("CCC")])
+      view = View.overlay(base, {layer, [row: 2, col: 0]})
+
+      # Pre-US-15 behavior: keep origin, shrink into remaining height (no clamp-move).
+      assert Terra.Test.render(view, width: 4, height: 4) == "1111\n2222\nAAA3\nBBB4"
+    end
+
+    test "anchored overlay clamps by default when the popup would overflow" do
+      base = View.vstack([View.text("........"), View.text("........"), View.text("........")])
+      layer = View.vstack([View.text("XX"), View.text("YY")])
+      anchor = %{row: 2, col: 6, width: 2, height: 1}
+
+      view =
+        View.overlay(base, [
+          {layer, [anchor: anchor, placement: :below]}
+        ])
+
+      # :below would be row 3; default clamp pins into height 3 → row 1.
+      assert Terra.Test.render(view, width: 8, height: 3) == "........\n......XX\n......YY"
+    end
+  end
+
+  describe "resolve_placement/2" do
+    @anchor %{row: 5, col: 10, width: 4, height: 2}
+    @size {6, 3}
+
+    test "absolute row/col without anchor" do
+      assert View.resolve_placement(@size, row: 2, col: 3, clamp: false) == {2, 3}
+      assert View.resolve_placement(@size, []) == {0, 0}
+
+      # Without :anchor, clamp defaults false so absolute origin is preserved.
+      assert View.resolve_placement({3, 3},
+               row: 2,
+               col: 0,
+               container_width: 4,
+               container_height: 4
+             ) == {2, 0}
+
+      assert View.resolve_placement({3, 3},
+               row: 2,
+               col: 0,
+               container_width: 4,
+               container_height: 4,
+               clamp: true
+             ) == {1, 0}
+    end
+
+    test "placement relative to anchor" do
+      assert View.resolve_placement(@size, anchor: @anchor, placement: :below, clamp: false) ==
+               {7, 10}
+
+      assert View.resolve_placement(@size, anchor: @anchor, placement: :above, clamp: false) ==
+               {2, 10}
+
+      assert View.resolve_placement(@size, anchor: @anchor, placement: :start, clamp: false) ==
+               {5, 4}
+
+      assert View.resolve_placement(@size, anchor: @anchor, placement: :end, clamp: false) ==
+               {5, 14}
+
+      # div/2 truncates toward zero, so a 3-row popup on a 2-row anchor stays at row 5.
+      assert View.resolve_placement(@size, anchor: @anchor, placement: :center, clamp: false) ==
+               {5, 9}
+    end
+
+    test "keyword-accessible anchor and default placement :below" do
+      anchor = [row: 5, col: 10, width: 4, height: 2]
+
+      assert View.resolve_placement(@size, anchor: anchor, clamp: false) == {7, 10}
+    end
+
+    test "offset is applied after placement" do
+      assert View.resolve_placement(@size,
+               anchor: @anchor,
+               placement: :below,
+               offset: {1, -2},
+               clamp: false
+             ) == {8, 8}
+    end
+
+    test "clamp pins into the container near the bottom-right edge" do
+      assert View.resolve_placement({8, 4},
+               anchor: %{row: 18, col: 15, width: 2, height: 1},
+               placement: :below,
+               container_width: 20,
+               container_height: 20,
+               clamp: true
+             ) == {16, 12}
+
+      # Omitting :clamp still clamps when :anchor is present.
+      assert View.resolve_placement({8, 4},
+               anchor: %{row: 18, col: 15, width: 2, height: 1},
+               placement: :below,
+               container_width: 20,
+               container_height: 20
+             ) == {16, 12}
+    end
+
+    test "clamp false still floors at zero" do
+      assert View.resolve_placement({4, 3},
+               anchor: %{row: 1, col: 1, width: 2, height: 1},
+               placement: :above,
+               clamp: false
+             ) == {0, 1}
+    end
   end
 end
