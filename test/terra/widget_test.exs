@@ -436,4 +436,56 @@ defmodule Terra.WidgetTest do
       assert Widget.modal_event({:char, "x"}, %{kind: :error}) == :ignore
     end
   end
+
+  describe "popup/2 and popup_event/2" do
+    test "panel renders title and bordered body" do
+      snapshot = text(Widget.popup("Hi there", kind: :panel, title: "Info"), 40, 8)
+
+      assert snapshot =~ "Info"
+      assert snapshot =~ "Hi there"
+    end
+
+    test "menu highlights cursor and supports {id, label} items" do
+      items = [{:copy, "Copy"}, {:paste, "Paste"}, {:quit, "Quit"}]
+      snapshot = text(Widget.popup(items, kind: :menu, cursor: 1, title: "Actions"), 40, 10)
+
+      assert snapshot =~ "Actions"
+      assert snapshot =~ "Copy"
+      assert snapshot =~ "Paste"
+      assert snapshot =~ "Quit"
+    end
+
+    test "empty menu shows documented empty state" do
+      snapshot = text(Widget.popup([], kind: :menu, title: "Empty"), 30, 6)
+
+      assert snapshot =~ "(empty)"
+    end
+
+    test "panel events dismiss on esc or enter" do
+      assert Widget.popup_event(:esc, %{kind: :panel}) == :dismiss
+      assert Widget.popup_event(:enter, %{kind: :panel}) == :dismiss
+      assert Widget.popup_event(:up, %{kind: :panel}) == :ignore
+    end
+
+    test "menu events move cursor with clamp, select id, and dismiss" do
+      items = [{:a, "A"}, {:b, "B"}, {:c, "C"}]
+      state = %{kind: :menu, items: items, cursor: 1}
+
+      assert Widget.popup_event(:up, state) == {:cursor, 0}
+      assert Widget.popup_event(:down, state) == {:cursor, 2}
+      assert Widget.popup_event({:char, "k"}, %{state | cursor: 0}) == {:cursor, 0}
+      assert Widget.popup_event({:char, "j"}, %{state | cursor: 2}) == {:cursor, 2}
+      assert Widget.popup_event(:enter, state) == {:select, :b}
+      assert Widget.popup_event(:esc, state) == :dismiss
+      assert Widget.popup_event(:left, state) == :ignore
+    end
+
+    test "outside click dismisses when rect is provided" do
+      state = %{kind: :panel, rect: {2, 2, 10, 5}}
+
+      assert Widget.popup_event({:mouse, :click, :left, 0, 0}, state) == :dismiss
+      assert Widget.popup_event({:mouse, :click, :left, 3, 4}, state) == :ignore
+      assert Widget.popup_event({:mouse, :click, :left, 10, 2}, state) == :dismiss
+    end
+  end
 end

@@ -44,6 +44,7 @@ defmodule Terra.View do
   | `:border` | `box` | `:single` (default), `:double`, `:rounded`, `:thick`, `:ascii`, or `false` |
   | `:title` | `box` | a label placed on the top border |
   | `:row`, `:col` | overlay layers | 0-based offset of a layer inside the overlay box |
+  | `:anchor`, `:placement`, `:offset`, `:clamp` | overlay layers | anchored placement via `resolve_placement/2` |
 
   `box/1` accepts one view or a list; a list is stacked vertically, so
   `box([a, b])` is `box(vstack([a, b]))`. A `:title` is drawn into the top border
@@ -64,7 +65,8 @@ defmodule Terra.View do
   `overlay/3` paints `base` first, then each layer on top. Later placements win in
   the renderer, so layers cover the base. `measure/1` uses the base size only.
   Each layer may set `:row`/`:col` (and optional `:width`/`:height`) for absolute
-  placement inside the overlay box.
+  placement, or `:anchor` / `:placement` / `:offset` / `:clamp` for anchored
+  placement resolved by `resolve_placement/2`.
   """
 
   alias Terra.Width
@@ -177,13 +179,16 @@ defmodule Terra.View do
 
   def spacer(opts) when is_list(opts), do: {:spacer, Keyword.put_new(opts, :grow, 1)}
 
+  @layer_placement_keys [:row, :col, :anchor, :placement, :offset, :clamp]
+
   @doc """
   Stacks layers above a base view. Later layers paint over earlier ones.
 
   `layer_or_layers` is one view, one `{view, opts}` pair, or a list of either.
-  Layer opts: `:row`, `:col` (0-based offsets from the overlay origin), and
-  optional `:width`/`:height` for the layer place box (default: natural size,
-  clamped to the remaining overlay area).
+  Layer opts: `:row`, `:col` (0-based offsets from the overlay origin), optional
+  `:width`/`:height` for the layer place box (default: natural size, clamped to
+  the remaining overlay area), and anchored placement via `:anchor`,
+  `:placement`, `:offset`, and `:clamp` (see `resolve_placement/2`).
 
   `measure/1` equals `measure(base)`; layers do not expand the natural size.
   """
@@ -202,10 +207,61 @@ defmodule Terra.View do
   end
 
   def overlay(base, layer, opts) when is_tuple(layer) and is_list(opts) do
-    # `:row`/`:col` on the 3rd arg position the single layer (common footgun).
+    # Placement keys on the 3rd arg position the single layer (common footgun).
     # Use `{layer, [width: …, height: …]}` for layer box size; remaining opts size the overlay.
-    {layer_opts, overlay_opts} = Keyword.split(opts, [:row, :col])
+    {layer_opts, overlay_opts} = Keyword.split(opts, @layer_placement_keys)
     {:overlay, base, [{layer, layer_opts}], overlay_opts}
+  end
+
+  @doc """
+  Resolves a popup/layer origin `{row, col}` from size and placement opts.
+
+  Size is `{popup_w, popup_h}`. Without `:anchor`, uses `:row`/`:col` (default 0)
+  like absolute overlay placement. With `:anchor` (`%{row:, col:, width:, height:}`
+  or keyword-accessible), `:placement` defaults to `:below`:
+
+  - `:below` — top edge just under the anchor bottom
+  - `:above` — bottom edge just above the anchor top
+  - `:start` — right edge just left of the anchor
+  - `:end` — left edge just right of the anchor
+  - `:center` — center the popup over the anchor rect
+
+  Then `:offset` `{drow, dcol}` (default `{0, 0}`) is added. When `:clamp` is
+  true (default when `:anchor` is set; otherwise false for absolute `:row`/`:col`
+  back-compat), the origin is pinned into
+  `[0, max(0, container_w - popup_w)]` × the same for height, using
+  `:container_width` / `:container_height`.
+  """
+  @spec resolve_placement({non_neg_integer, non_neg_integer}, keyword) ::
+          {non_neg_integer, non_neg_integer}
+  def resolve_placement({popup_w, popup_h}, opts \\ [])
+      when is_integer(popup_w) and popup_w >= 0 and is_integer(popup_h) and popup_h >= 0 and
+             is_list(opts) do
+    {row, col, anchored?} =
+      case Keyword.get(opts, :anchor) do
+        nil ->
+          {Keyword.get(opts, :row, 0), Keyword.get(opts, :col, 0), false}
+
+        anchor ->
+          {r, c} =
+            placement_origin({popup_w, popup_h}, anchor, Keyword.get(opts, :placement, :below))
+
+          {r, c, true}
+      end
+
+    {drow, dcol} = Keyword.get(opts, :offset, {0, 0})
+    row = row + drow
+    col = col + dcol
+
+    # Absolute :row/:col must keep pre-US-15 clip-at-edge behavior (clamp false).
+    # Anchored placement defaults clamp true per the Popup contract.
+    if Keyword.get(opts, :clamp, anchored?) do
+      container_w = Keyword.get(opts, :container_width)
+      container_h = Keyword.get(opts, :container_height)
+      {clamp_origin(row, container_h, popup_h), clamp_origin(col, container_w, popup_w)}
+    else
+      {max(row, 0), max(col, 0)}
+    end
   end
 
   @doc """
@@ -319,23 +375,23 @@ defmodule Terra.View do
   end
 
   defp place_overlay_layer(layer, layer_opts, row, col, width, height) do
-    layer_row = non_neg(Keyword.get(layer_opts, :row, 0), 0)
-    layer_col = non_neg(Keyword.get(layer_opts, :col, 0), 0)
     {natural_w, natural_h} = measure(layer)
+    popup_w = non_neg(Keyword.get(layer_opts, :width, natural_w), natural_w)
+    popup_h = non_neg(Keyword.get(layer_opts, :height, natural_h), natural_h)
+
+    placement_opts =
+      layer_opts
+      |> Keyword.put(:container_width, width)
+      |> Keyword.put(:container_height, height)
+
+    {layer_row, layer_col} = resolve_placement({popup_w, popup_h}, placement_opts)
+    layer_row = non_neg(layer_row, 0)
+    layer_col = non_neg(layer_col, 0)
+
     avail_w = max(width - layer_col, 0)
     avail_h = max(height - layer_row, 0)
-
-    layer_w =
-      layer_opts
-      |> Keyword.get(:width, natural_w)
-      |> min(avail_w)
-      |> max(0)
-
-    layer_h =
-      layer_opts
-      |> Keyword.get(:height, natural_h)
-      |> min(avail_h)
-      |> max(0)
+    layer_w = popup_w |> min(avail_w) |> max(0)
+    layer_h = popup_h |> min(avail_h) |> max(0)
 
     origin_row = row + layer_row
     origin_col = col + layer_col
@@ -535,6 +591,38 @@ defmodule Terra.View do
 
   defp max_or_inf(value) when is_integer(value) and value >= 0, do: value
   defp max_or_inf(_value), do: 1_000_000_000
+
+  defp placement_origin({popup_w, popup_h}, anchor, placement) do
+    a_row = anchor_field(anchor, :row, 0)
+    a_col = anchor_field(anchor, :col, 0)
+    a_w = anchor_field(anchor, :width, 0)
+    a_h = anchor_field(anchor, :height, 0)
+
+    case placement do
+      :below -> {a_row + a_h, a_col}
+      :above -> {a_row - popup_h, a_col}
+      :start -> {a_row, a_col - popup_w}
+      :end -> {a_row, a_col + a_w}
+      :center -> {a_row + div(a_h - popup_h, 2), a_col + div(a_w - popup_w, 2)}
+      _other -> {a_row + a_h, a_col}
+    end
+  end
+
+  defp anchor_field(anchor, key, default) when is_map(anchor), do: Map.get(anchor, key, default)
+
+  defp anchor_field(anchor, key, default) when is_list(anchor),
+    do: Keyword.get(anchor, key, default)
+
+  defp anchor_field(_anchor, _key, default), do: default
+
+  defp clamp_origin(origin, container, size)
+       when is_integer(container) and container >= 0 and is_integer(size) and size >= 0 do
+    origin
+    |> max(0)
+    |> min(max(container - size, 0))
+  end
+
+  defp clamp_origin(origin, _container, _size), do: max(origin, 0)
 
   defp view_opts({:text, _string, opts}), do: opts
   defp view_opts({:vstack, _children, opts}), do: opts
