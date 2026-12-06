@@ -576,6 +576,31 @@ defmodule Terra.ViewTest do
 
       assert Terra.Test.render(view, width: 8, height: 3) == "........\n.XX.....\n........"
     end
+
+    test "absolute row/col near the edge clips instead of moving the layer" do
+      base =
+        View.vstack([View.text("1111"), View.text("2222"), View.text("3333"), View.text("4444")])
+
+      layer = View.vstack([View.text("AAA"), View.text("BBB"), View.text("CCC")])
+      view = View.overlay(base, {layer, [row: 2, col: 0]})
+
+      # Pre-US-15 behavior: keep origin, shrink into remaining height (no clamp-move).
+      assert Terra.Test.render(view, width: 4, height: 4) == "1111\n2222\nAAA3\nBBB4"
+    end
+
+    test "anchored overlay clamps by default when the popup would overflow" do
+      base = View.vstack([View.text("........"), View.text("........"), View.text("........")])
+      layer = View.vstack([View.text("XX"), View.text("YY")])
+      anchor = %{row: 2, col: 6, width: 2, height: 1}
+
+      view =
+        View.overlay(base, [
+          {layer, [anchor: anchor, placement: :below]}
+        ])
+
+      # :below would be row 3; default clamp pins into height 3 → row 1.
+      assert Terra.Test.render(view, width: 8, height: 3) == "........\n......XX\n......YY"
+    end
   end
 
   describe "resolve_placement/2" do
@@ -585,6 +610,22 @@ defmodule Terra.ViewTest do
     test "absolute row/col without anchor" do
       assert View.resolve_placement(@size, row: 2, col: 3, clamp: false) == {2, 3}
       assert View.resolve_placement(@size, []) == {0, 0}
+
+      # Without :anchor, clamp defaults false so absolute origin is preserved.
+      assert View.resolve_placement({3, 3},
+               row: 2,
+               col: 0,
+               container_width: 4,
+               container_height: 4
+             ) == {2, 0}
+
+      assert View.resolve_placement({3, 3},
+               row: 2,
+               col: 0,
+               container_width: 4,
+               container_height: 4,
+               clamp: true
+             ) == {1, 0}
     end
 
     test "placement relative to anchor" do
@@ -627,6 +668,14 @@ defmodule Terra.ViewTest do
                container_width: 20,
                container_height: 20,
                clamp: true
+             ) == {16, 12}
+
+      # Omitting :clamp still clamps when :anchor is present.
+      assert View.resolve_placement({8, 4},
+               anchor: %{row: 18, col: 15, width: 2, height: 1},
+               placement: :below,
+               container_width: 20,
+               container_height: 20
              ) == {16, 12}
     end
 

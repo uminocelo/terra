@@ -37,10 +37,15 @@ defmodule PopupDemo do
 
   @impl Terra.App
   def event_to_msg(event, state) do
-    if state.menu_open? do
-      {:popup, event}
-    else
-      event
+    cond do
+      event in [{:char, "q"}, :interrupt] ->
+        event
+
+      state.menu_open? ->
+        {:popup, event}
+
+      true ->
+        event
     end
   end
 

@@ -227,7 +227,8 @@ defmodule Terra.View do
   - `:center` — center the popup over the anchor rect
 
   Then `:offset` `{drow, dcol}` (default `{0, 0}`) is added. When `:clamp` is
-  true (default), the origin is pinned into
+  true (default when `:anchor` is set; otherwise false for absolute `:row`/`:col`
+  back-compat), the origin is pinned into
   `[0, max(0, container_w - popup_w)]` × the same for height, using
   `:container_width` / `:container_height`.
   """
@@ -236,20 +237,25 @@ defmodule Terra.View do
   def resolve_placement({popup_w, popup_h}, opts \\ [])
       when is_integer(popup_w) and popup_w >= 0 and is_integer(popup_h) and popup_h >= 0 and
              is_list(opts) do
-    {row, col} =
+    {row, col, anchored?} =
       case Keyword.get(opts, :anchor) do
         nil ->
-          {Keyword.get(opts, :row, 0), Keyword.get(opts, :col, 0)}
+          {Keyword.get(opts, :row, 0), Keyword.get(opts, :col, 0), false}
 
         anchor ->
-          placement_origin({popup_w, popup_h}, anchor, Keyword.get(opts, :placement, :below))
+          {r, c} =
+            placement_origin({popup_w, popup_h}, anchor, Keyword.get(opts, :placement, :below))
+
+          {r, c, true}
       end
 
     {drow, dcol} = Keyword.get(opts, :offset, {0, 0})
     row = row + drow
     col = col + dcol
 
-    if Keyword.get(opts, :clamp, true) do
+    # Absolute :row/:col must keep pre-US-15 clip-at-edge behavior (clamp false).
+    # Anchored placement defaults clamp true per the Popup contract.
+    if Keyword.get(opts, :clamp, anchored?) do
       container_w = Keyword.get(opts, :container_width)
       container_h = Keyword.get(opts, :container_height)
       {clamp_origin(row, container_h, popup_h), clamp_origin(col, container_w, popup_w)}
