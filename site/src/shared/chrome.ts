@@ -27,10 +27,11 @@ export function mountChrome(options: {
     header.innerHTML = `
       <div class="site-header__inner">
         <a class="brand" href="${withBase("")}">
-          <span class="brand__mark" aria-hidden="true"></span>terra
+          <img class="brand__mark" src="${withBase("terra.svg")}" width="32" height="32" alt="" />terra
         </a>
         <nav class="nav" aria-label="Primary">
           <a href="${withBase("learn/")}" ${options.active === "learn" || options.learnCurrent ? 'aria-current="page"' : ""}>Learn</a>
+          <a href="${withBase("compare/")}" ${options.active === "compare" ? 'aria-current="page"' : ""}>Compare</a>
           <a href="https://hexdocs.pm/terra" rel="noopener">HexDocs</a>
           <a href="https://github.com/uminocelo/terra" rel="noopener">GitHub</a>
           <a class="nav__cta" href="https://hex.pm/packages/terra" rel="noopener">Hex</a>

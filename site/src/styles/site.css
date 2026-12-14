@@ -96,21 +96,13 @@ pre {
 
 .brand {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   color: var(--color-fg);
   text-decoration: none;
   font-family: var(--font-mono);
   font-weight: 600;
   letter-spacing: 0.02em;
-}
-
-.brand__mark {
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 0.12rem;
-  background: var(--color-accent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--color-accent) 70%, transparent);
 }
 
 .nav {
@@ -587,5 +579,31 @@ pre {
 
   .btn:hover {
     transform: none;
+  }
+}
+
+@media (max-width: 34rem) {
+  :root {
+    --header-h: 6rem;
+  }
+
+  .site-header__inner {
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
+  .nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--space-1);
+  }
+
+  .nav a {
+    font-size: 0.85rem;
+  }
+
+  .nav__cta {
+    padding: 0.25rem 0.45rem;
   }
 }
