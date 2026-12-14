@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compare Elixir terminal UI libraries · Terra</title>
+    <meta name="description" content="Compare Owl, Ratatouille and Terra through three ways to build a test runner in Elixir." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <main id="main" class="shell comparison">
+      <div class="prose">
+        <h1>Choosing a terminal UI library for Elixir</h1>
+        <p>Imagine building a Mix task that runs your tests. Should it print a report and
+          return to the shell, or stay open so you can browse failures and rerun the suite?</p>
+        <p>Here’s how you might design that task with Owl, Ratatouille or Terra.
+          Each example highlights one workflow the library supports.</p>
+      </div>
+      <nav class="choices" aria-label="Jump to a library">
+        <a href="#owl"><strong>Owl</strong><span>Prompt, run, report</span></a>
+        <a href="#ratatouille"><strong>Ratatouille</strong><span>Describe a dashboard with a view DSL</span></a>
+        <a href="#terra"><strong>Terra</strong><span>Test a keyboard workflow in ExUnit</span></a>
+      </nav>
+      <div class="prose">
+        <section id="owl">
+          <h2>Owl</h2>
+          <p>Ask which suite to run, show progress, then leave a table of failures in
+            the shell history. The Mix task decides when to ask a question and what to print next.</p>
+          <p>Owl also supports live output. With <code>Owl.LiveScreen</code>, progress indicators
+            can keep updating while log lines appear above them. This suits a long build where
+            the reader wants to scroll back through the output.</p>
+          <a href="https://github.com/fuelen/owl#readme">Explore Owl’s CLI examples</a>
+        </section>
+        <section id="ratatouille">
+          <h2>Ratatouille</h2>
+          <p>Keep the failure list on the left and the selected assertion on the right.
+            Describe the screen with nested elements in Ratatouille’s Elixir view DSL.</p>
+          <p>In the application runtime, an arrow key reaches <code>update/2</code>.
+            Change the selection in the model and <code>render/1</code> describes the new view.
+            Ratatouille uses termbox through <code>ex_termbox</code>, so check that backend
+            on the machines where you plan to ship the app.</p>
+          <a href="https://github.com/ndreynolds/ratatouille#readme">Read about Ratatouille’s runtime and views</a>
+        </section>
+        <section id="terra">
+          <h2>Terra</h2>
+          <p>Build the same two panes with Elixir functions. Keep the selected row in
+            your app state. When someone presses <kbd>r</kbd>, return a command from
+            <code>update/2</code> and handle the result as a message.</p>
+          <p>Like Ratatouille, Terra uses an Elm-style loop. Terra turns <code>view/1</code>
+            into a grid and sends ANSI updates for changed cells. It has no runtime dependencies
+            and requires Elixir 1.18+ and OTP 28+.</p>
+          <p>To test the interaction, give the app two sample failures, send Down with
+            <code>Terra.Test</code> and assert that the second assertion appears.
+            You can run that check in ExUnit without a terminal.</p>
+          <a href="../learn/testing.html">Learn how to test a Terra app</a>
+        </section>
+        <h2>Try the same interaction twice</h2>
+        <p>Pick two libraries and use the same three sample failures. Select the second one,
+          shrink the window, then rerun the suite while reading the assertion. What should
+          happen if that failure disappears? How would you test it? Those answers often
+          tell you more than a widget list.</p>
+      </div>
+    </main>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/compare.ts"></script>
+  </body>
+</html>

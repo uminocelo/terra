@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>Terra</title>
+  <path fill="#5acd70" d="M8 35 64 6l56 29v58l-56 29L8 93Z"/>
+  <path fill="#39aa60" d="M64 64l56-29v58l-56 29Z"/>
+  <path fill="#7ee787" d="M8 35 64 6l56 29-56 29Z"/>
+  <path stroke="#512f24" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"
+        transform="matrix(1 -.517857 0 1 64 64)" d="M10 18 21 29 10 40M30 40H46"/>
+</svg>
