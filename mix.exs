@@ -42,6 +42,8 @@ defmodule Terra.MixProject do
         "lib",
         "guides",
         "docs/restore.gif",
+        "docs/screenshots",
+        "docs/demos",
         "mix.exs",
         ".formatter.exs",
         "README.md",

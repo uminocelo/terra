@@ -9,6 +9,23 @@ Zero-dependency terminal UI for Elixir. An Elm-style `init` / `update` / `view` 
 
 Terra has no NIFs, no port drivers, and no runtime dependencies. Widgets are functions of state you own. `view/1` stays pure. Effects are data the runtime runs for you.
 
+## Demos
+
+Select a screenshot to watch the GIF. The demos use sample data and a custom color palette.
+
+**[Test watcher](examples/test_watcher.exs)** · [Watch the rerun](docs/demos/watcher.gif)
+
+Browse failures with the arrow keys, inspect the selected assertion, and press `r` to rerun the suite.
+
+[![Terra test watcher showing a selected failure beside its assertion](docs/screenshots/watcher.png)](docs/demos/watcher.gif)
+
+| [Chat](examples/chat.exs) · [Watch the stream](docs/demos/chat.gif) | [Popup menu](examples/popup.exs) · [Watch the menu](docs/demos/popup.gif) |
+| --- | --- |
+| [![Chat with a sidebar, a scrolling conversation and a draft in the prompt](docs/screenshots/chat.png)](docs/demos/chat.gif) | [![Actions menu anchored below moon-a with Archive highlighted](docs/screenshots/popup.png)](docs/demos/popup.gif) |
+| Draft your next message while the reply streams in. | Press `m` to open the menu, then Enter to select or Esc to dismiss. |
+
+[Run the examples](#examples) · [Compare Terra with other libraries](#how-terra-fits)
+
 ## Features
 
 - **Elm loop.** `init/1`, `update/2`, `view/1`, and an optional `event_to_msg/2`. Keys arrive as events (`{:char, "j"}`, `:up`, `:interrupt`), never as raw bytes.
@@ -170,7 +187,9 @@ After each path the terminal is in cooked mode, the cursor is visible, and you a
 
 ## How Terra fits
 
-Terra is one Elm loop, parent-owned state, and no runtime dependencies.
+[Owl](https://github.com/fuelen/owl) works well for a Mix task that prompts for input, shows a spinner, and prints a results table. Terra fits a different workflow, like keeping the test watcher open while you browse failures and rerun tests.
+
+[Ratatouille](https://github.com/ndreynolds/ratatouille) and Terra both use an Elm-style loop. Ratatouille uses a declarative view DSL backed by termbox through `ex_termbox`. Terra renders a grid of cells and writes changes using ANSI sequences, with no runtime dependencies. You can simulate keystrokes and check the rendered output in ExUnit with [Terra.Test](#testing).
 
 [TermUI](https://github.com/agentjido/term_ui) is also Elm-style, with a larger widget set, charts, extra backends, and an optional NIF for control-key input. [Tuix](https://github.com/ryanwinchester/tuix) is a LiveView-style component framework and needs OTP 29. Use Terra when you want the loop, widgets as functions of your state, and the restore contract.
 
