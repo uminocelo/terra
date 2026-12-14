@@ -1,0 +1,35 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract release notes
+        run: |
+          set -eu
+          version=${GITHUB_REF_NAME#v}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          awk -v heading="## $version" '
+            /^## / { if (found) exit; found = ($0 == heading); next }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if [ "$(tr -d '[:space:]' < "$RUNNER_TEMP/notes.md" | wc -m)" -lt 100 ]; then
+            echo "::error::Add at least 100 non-whitespace characters under ## $version in CHANGELOG.md"
+            exit 1
+          fi
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Terra $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
