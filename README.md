@@ -1,19 +1,27 @@
 # Terra
 
 [![Hex.pm](https://img.shields.io/hexpm/v/terra.svg)](https://hex.pm/packages/terra)
-[![Hexdocs](https://img.shields.io/badge/hex-docs-lightgreen.svg)](https://hexdocs.pm/terra)
+[![Hex Docs](https://img.shields.io/badge/hex-docs-lightgreen.svg)](https://hexdocs.pm/terra)
 [![License](https://img.shields.io/hexpm/l/terra.svg)](https://github.com/uminocelo/terra/blob/main/LICENSE)
+[![CI](https://github.com/uminocelo/terra/actions/workflows/ci.yml/badge.svg)](https://github.com/uminocelo/terra/actions/workflows/ci.yml)
 
-A zero-dependency TUI library for Elixir built around an Elm-style `init` / `update` / `view` loop that always gives your terminal back.
+Zero-dependency terminal UI for Elixir. An Elm-style `init` / `update` / `view` loop, a cell grid that paints only what changed, and a restore contract that gives your terminal back on every exit.
 
-**Status:** Hex `1.5.0` — Terra 1.2 chat-capable MVP, Terra 1.3 app shell (effects, mouse/modifiers, chrome, pickers, terminal polish, goldens/Markdown), Terra 1.4 Later polish (richer widgets + terminal DX), and Terra 1.5 Later+: anchored `Widget.popup` / `View.resolve_placement` for context menus and floating panels. The terminal layer, input parser, renderer, run loop, headless test helpers, differential painting, widgets, focus and themes are in place. `update/2` can return file, port, **streaming**, batch/sequence, task, exec, and suspend commands; layout supports flex grow, wrap, spacer, and overlay; chat widgets include viewport, textarea, password, table, command palette, and popup.
+Terra has no NIFs, no port drivers, and no runtime dependencies. Widgets are functions of state you own. `view/1` stays pure. Effects are data the runtime runs for you.
+
+## Features
+
+- **Elm loop.** `init/1`, `update/2`, `view/1`, and an optional `event_to_msg/2`. Keys arrive as events (`{:char, "j"}`, `:up`, `:interrupt`), never as raw bytes.
+- **Layout.** `text`, `vstack`, `hstack`, `box`, `spacer`, and `overlay`, with grow, wrap, alignment, padding, borders, and anchored popups.
+- **Widgets as data.** Lists, inputs, textareas, viewports, tables, forms, trees, modals, command palettes, toasts, and more. Each widget returns a view plus a documented message. Your app keeps the state.
+- **Effects as data.** Timers, file reads, shell commands, streaming ports, tasks, batches, sequences, and suspend/exec so an editor or Ctrl+Z can borrow the TTY and hand it back.
+- **Headless tests.** `Terra.Test` renders frames and sends keys with no terminal. Golden snapshots diff in CI.
+- **Restore contract.** Quit, Ctrl+C, a crash, or a killed runtime all leave the terminal in cooked mode, on the main screen, with the cursor visible.
 
 ## Requirements
 
 - Elixir 1.18 or newer
 - OTP 28 or newer
-
-Terra ships no runtime dependencies: no NIFs, no port drivers, no widget framework.
 
 ## Installation
 
@@ -25,9 +33,13 @@ def deps do
 end
 ```
 
-## The Counter app
+## Usage
+
+Save this as `counter.exs` and run `elixir counter.exs`. Inside a Mix project that already depends on Terra, drop the `Mix.install/1` line and run it with `mix run counter.exs`.
 
 ```elixir
+Mix.install([{:terra, "~> 1.5"}])
+
 defmodule Counter do
   use Terra
 
@@ -39,105 +51,145 @@ defmodule Counter do
   def update(_event, count), do: count
 
   def view(count) do
-    box([text("Count: #{count}"), text("j/k to change, q to quit")])
+    box([
+      text("Count: #{count}"),
+      text("j/k to change, q to quit")
+    ])
   end
 end
 
 Terra.run(Counter)
 ```
 
-Run it with `mix run examples/counter.exs`, or see `examples/todo.exs` and
-`examples/pomodoro.exs` for the widgets. **`examples/chat.exs`** is the Terra 1.2
-walking skeleton: sidebar, scrolling log, textarea prompt, and a streaming
-reply you can cancel. `examples/keys.exs` debugs input by showing the last 20
-parsed events, and `examples/test_watcher.exs` runs `mix test` as a port command
-and lists failures. `guides/getting_started.md` is the one-page walkthrough,
-`guides/tutorial.md` goes deeper, `guides/effects.md` covers commands,
-streams, and the watcher, and `guides/composition.md` covers parent-owned
-widget nesting (no child GenServers).
+`j` and `k` change the count. `q` quits and restores the terminal.
 
-The teaching site is at <https://uminocelo.github.io/terra> (Learn track + landing).
-API reference and package guides are at <https://hexdocs.pm/terra>.
+`use Terra` adds the `Terra.App` behaviour, imports the layout primitives, and defines a pass-through `event_to_msg/2` you can override.
 
-## Building the GitHub Pages site
-
-Pages is a Vite + TypeScript site under `site/` (Three.js hero on the landing
-page). From the repo:
-
-```bash
-cd site
-npm install
-npm run dev      # http://localhost:5173/terra/
-npm run build    # writes site/dist
-```
-
-`.github/workflows/pages.yml` runs `npm ci && npm run build` in `site/` on every
-push to `main` and deploys `site/dist`. The older Manto scripts under `scripts/`
-remain for local experiments but are no longer used by CI.
-
-## How apps run
-
-Each frame is rendered into a cell grid and diffed against the previous one, so
-only changed cells are written. `update/2` can return commands as data:
-`{:tick, ms, msg}` schedules a message, `{:read_file, path, msg}` reads a file,
-`{:port, cmd, msg}` runs a shell command to completion, and `{:stream, cmd, msg}`
-streams chunks (or lines) into `update/2` until exit. Write and cancel with
-`{:port_write, id, iodata, msg}` and `{:port_kill, id, msg}`. External processes
-use `Terra.Runtime.send/2`. `view/1` stays pure. Resize arrives as `{:resize, w, h}`.
-
-`Terra.Widget` provides stateless list, progress, spinner and text input views
-whose state stays in your app, `Terra.Focus` handles Tab order, and `Terra.Theme`
-supplies `fg` / `bg` / `accent` / `border` colors that views read at render time.
-
-Keys arrive as small runtime events such as `{:char, "j"}`, `:up`, or `:interrupt`, not as raw bytes. Map them to your own messages with `event_to_msg/2`, or let them pass through.
-
-## Running inside IEx
-
-**Not supported.** Run apps as a script with `mix run path/to/app.exs` (or
-`elixir path/to/app.exs`).
-
-Under `iex -S mix`, stdin belongs to the IEx shell process rather than the app.
-Terra's raw-mode and alternate-screen setup, and the restore contract, assume it
-owns the terminal, so rendering and restore are not guaranteed there. A TTY
-fallback for IEx may come later.
-
-Headless testing needs no terminal at all:
+Map keys to your own messages when you want a smaller `update/2`:
 
 ```elixir
-machine = Terra.Test.start(Counter)
-machine |> Terra.Test.send_keys("jj") |> Terra.Test.render()
-#=> "┌────────────────────────\n│Count: 2                │\n│j/k to change, q to quit│\n└────────────────────────┘"
+def event_to_msg({:char, " "}, _state), do: :toggle
+def event_to_msg(_event, _state), do: :ignore
 ```
+
+`update/2` returns the next state, `{:quit, state}`, or `{state, commands}`.
+
+```elixir
+def init(_opts), do: {0, [{:tick, 100, :tick}]}
+
+def update(:tick, ticks), do: {ticks + 1, [{:tick, 100, :tick}]}
+```
+
+Command shapes live in `Terra.Command`: `{:tick, ms, msg}`, `{:read_file, path, msg}`, `{:port, cmd, msg}`, `{:stream, cmd, msg}`, `{:task, fun, msg}`, `{:batch, cmds}`, `{:sequence, cmds}`, `{:exec, cmd, msg}`, and `{:suspend, msg}`. Results come back through `update/2`. `view/1` never runs them.
+
+Other processes can push a message with `Terra.Runtime.send/2`. Resize arrives as `{:resize, width, height}`.
+
+## Widgets
+
+`Terra.Widget` builds views from values you pass in. A list, for example:
+
+```elixir
+Terra.Widget.list(["One", "Two", "Three"], selected: index, height: 5)
+Terra.Widget.list_event(event, index, length(items))
+#=> {:move, index} | {:chosen, index} | :cancel | :ignore
+```
+
+The same pattern covers inputs, scrolling logs, tables, forms, trees, popups, and the rest of the kit. `Terra.Focus` handles Tab order. `Terra.Theme` supplies `fg`, `bg`, `accent`, and `border` colors. `Terra.Markdown` turns a small Markdown subset into a view. `Terra.Key` holds key bindings for help widgets.
+
+See [`Terra.Widget`](https://hexdocs.pm/terra/Terra.Widget.html) for the full set and the message each helper returns.
+
+## Testing
+
+No terminal required:
+
+```elixir
+machine = Terra.Test.start(Counter, width: 26, height: 4)
+
+machine
+|> Terra.Test.send_keys("jj")
+|> Terra.Test.render()
+```
+
+`Terra.Test.assert_golden/2` compares a frame to a fixture. Set `TERRA_UPDATE_GOLDENS=1` to rewrite fixtures on purpose.
+
+`mix test` is the supported non-interactive path. Piped stdin is not a way to drive the UI: if stdin is not a TTY, Terra does not enter raw mode, and a usable full-screen app is not promised.
+
+## Running an app
+
+Run from a Mix project with `mix run path/to/app.exs`, or with `elixir path/to/app.exs`.
+
+**`iex -S mix` is not supported.** IEx owns stdin, so raw mode, rendering, and restore are not guaranteed. A TTY fallback for IEx may come later.
+
+For a one-shot CLI that should leave scrollback on screen, pass `screen: :inline` (the default is the alternate screen). Opt in to the Kitty keyboard protocol with `kitty_keyboard: true`.
+
+Route logs to a file before `Terra.run/1` so Logger does not write over the UI:
+
+```elixir
+Terra.log_to_file("terra.log")
+```
+
+## Examples
+
+The examples below are in the [GitHub repository](https://github.com/uminocelo/terra). They are not part of the Hex package. From a checkout:
+
+```bash
+mix run examples/counter.exs
+```
+
+| Script | What it shows |
+| --- | --- |
+| `examples/counter.exs` | The smallest app |
+| `examples/todo.exs` | A list you can edit |
+| `examples/pomodoro.exs` | A timer driven by `{:tick, _, _}` |
+| `examples/chat.exs` | Sidebar, scrolling log, textarea, cancellable stream |
+| `examples/popup.exs` | Anchored menus and floating panels |
+| `examples/keys.exs` | The last parsed input events |
+| `examples/test_watcher.exs` | `mix test` as a port command |
 
 ## Restore contract
 
-Terra owns the terminal only while your app runs, and it puts the terminal back on **every** exit path:
+Terra owns the terminal only while the app runs. It puts the terminal back on every exit path:
 
-- `:quit` returned from `update/2`
-- `Ctrl+C` / `:interrupt`
+- `{:quit, state}` from `update/2`
+- Ctrl+C (`:interrupt`)
 - a crash in `init/1`, `update/2`, or `view/1`
-- the process that started `Terra.run/1` dying, or the runtime being killed
+- the process that called `Terra.run/1` dying, or the runtime being killed
 
-After each path the terminal is in cooked mode, the cursor is visible, and you are back on the main screen. If a callback raises, Terra restores first and then lets the error surface; it is never swallowed.
+After each path the terminal is in cooked mode, the cursor is visible, and you are back on the main screen. If a callback raises, Terra restores first and then re-raises. The error is never swallowed.
 
 [![Ctrl+C leaves a shell that can echo](docs/restore.gif)](docs/restore.gif)
 
-## How it fits next to TermUI and Tuix
+## Documentation
 
-Terra is deliberately small. TermUI and Tuix are full widget frameworks with mature
-component sets; if you need tables, forms, charts and mouse support today, use them.
+- [Getting started](https://hexdocs.pm/terra/getting_started.html) — install, events, commands, layout, tests
+- [Tutorial](https://hexdocs.pm/terra/tutorial.html) — counter, ticks, menus, styling
+- [Effects as data](https://hexdocs.pm/terra/effects.html) — files, ports, streams
+- [Composition](https://hexdocs.pm/terra/composition.html) — parent-owned widgets, no child processes
+- [API reference](https://hexdocs.pm/terra)
+- [Teaching site](https://uminocelo.github.io/terra/)
 
-Terra is for the case where you want a handful of screens, an Elm-shaped loop, no
-runtime dependencies, and a restore contract you can rely on. Widgets are functions
-of your parent state rather than nested components, and the whole surface is
-`init` / `update` / `view` plus a few helpers.
+## How Terra fits
 
-## Non-goals
+Terra is one Elm loop, parent-owned state, and no runtime dependencies.
 
-- No NIFs and no runtime dependencies
-- No widget kitchen sink
-- No mouse, flexbox engine, SSH, or nested-component runtime
+[TermUI](https://github.com/agentjido/term_ui) is also Elm-style, with a larger widget set, charts, extra backends, and an optional NIF for control-key input. [Tuix](https://github.com/ryanwinchester/tuix) is a LiveView-style component framework and needs OTP 29. Use Terra when you want the loop, widgets as functions of your state, and the restore contract.
+
+Terra does not ship NIFs, a nested-component runtime, an SSH server, or a charting engine.
+
+## Development
+
+Elixir 1.18+ and OTP 28+. No runtime dependencies.
+
+```bash
+mix deps.get
+mix test
+mix run examples/keys.exs
+```
+
+`mix test` needs no terminal. See [CONTRIBUTING.md](CONTRIBUTING.md) for the rest.
+
+The teaching site is a Vite app under `site/`. `.github/workflows/pages.yml` builds it on every push to `main`.
 
 ## License
 
-MIT
+[MIT](LICENSE)
