@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Preserve UTF-8 borders and text when IEx keeps standard output in Unicode
+  mode ([#10](https://github.com/uminocelo/terra/issues/10)).
+
 ## 1.5.0
 
 Terra 1.5 Later+ — anchored popup / popover (US-15).
