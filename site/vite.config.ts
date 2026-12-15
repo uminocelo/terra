@@ -55,6 +55,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(root, "index.html"),
+        components: resolve(root, "components/index.html"),
         compare: resolve(root, "compare/index.html"),
         learn: resolve(root, "learn/index.html"),
         install: resolve(root, "learn/install.html"),

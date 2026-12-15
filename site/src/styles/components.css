@@ -1,0 +1,115 @@
+.gallery {
+  padding-block: var(--space-7) var(--space-8);
+}
+.gallery h1 {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  margin: 0;
+}
+.gallery p {
+  color: var(--color-muted);
+  margin: var(--space-3) 0;
+}
+.tools,
+#groups,
+.gallery article header,
+.gallery article footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.tools,
+#groups {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.tools {
+  margin-top: var(--space-6);
+  gap: var(--space-4);
+}
+.gallery button,
+.gallery input {
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--color-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--space-2);
+  padding-inline: var(--space-3);
+  min-height: 44px;
+}
+.gallery input {
+  margin-left: auto;
+  border-color: var(--color-border);
+  color: var(--color-fg);
+  width: 16rem;
+}
+.gallery button {
+  cursor: pointer;
+}
+.gallery button:hover {
+  background: var(--color-surface-2);
+  color: var(--color-fg);
+}
+#groups button[aria-pressed="true"] {
+  background: var(--color-accent-dim);
+  color: var(--color-accent);
+}
+#results {
+  font: 0.85rem var(--font-mono);
+  margin-block: var(--space-5) var(--space-3);
+}
+#widgets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--space-4);
+}
+.gallery article {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.gallery article header,
+.gallery article footer {
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+}
+.gallery h2 {
+  font-size: 1.1rem;
+  margin: 0;
+  font-weight: 600;
+}
+.gallery article a {
+  font: 0.8rem var(--font-mono);
+  text-decoration: none;
+}
+.gallery pre {
+  height: 12rem;
+  margin: 0;
+  background: var(--color-bg);
+  overflow: auto;
+  padding: var(--space-3);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+.snapshot:not([hidden]) {
+  display: grid;
+  place-items: safe center;
+  color: var(--color-accent);
+}
+.example {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 54rem) {
+  .gallery input {
+    width: 100%;
+  }
+}
+@media (max-width: 23rem) {
+  .gallery pre {
+    font-size: 0.75rem;
+  }
+}
