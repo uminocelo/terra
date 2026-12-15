@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Wait for terminal cleanup before returning a successful result from `Terra.run/2`.
 - Preserve UTF-8 borders and text when IEx keeps standard output in Unicode
   mode ([#10](https://github.com/uminocelo/terra/issues/10)).
 

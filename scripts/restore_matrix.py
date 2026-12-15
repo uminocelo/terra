@@ -34,11 +34,11 @@ PATHS = {
 
 
 class Pty:
-    def __init__(self, command):
+    def __init__(self, command, term="xterm-256color"):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             env = dict(os.environ)
-            env["TERM"] = "xterm-256color"
+            env["TERM"] = term
             env["COLUMNS"] = "80"
             env["LINES"] = "24"
             os.chdir(ROOT)

@@ -193,8 +193,15 @@ defmodule Terra.Runtime do
 
     receive do
       {:terra_runtime, ^pid, {:done, state}} ->
-        Process.demonitor(ref, [:flush])
-        {:ok, state}
+        # The result is sent before terminate/2 restores the terminal. Wait
+        # for cleanup before the caller resumes writing to the same device.
+        receive do
+          {:DOWN, ^ref, :process, ^pid, reason} when reason in [:normal, :noproc] ->
+            {:ok, state}
+
+          {:DOWN, ^ref, :process, ^pid, reason} ->
+            {:error, reason}
+        end
 
       {:DOWN, ^ref, :process, ^pid, {:callback_error, kind, reason, stacktrace}} ->
         :erlang.raise(kind, reason, stacktrace)
