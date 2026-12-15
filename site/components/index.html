@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TUI Components · Terra</title>
+    <meta
+      name="description"
+      content="Explore Terra’s terminal widgets with rendered previews and copyable Elixir examples."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header" data-chrome-header></header>
+    <main id="main" class="shell gallery">
+      <h1>TUI components</h1>
+      <p>
+        Explore rendered snapshots of Terra widgets. Open Code to copy an Elixir
+        example into your view.
+      </p>
+      <div class="tools">
+        <div id="groups" role="group" aria-label="Filter by category"></div>
+        <input
+          type="search"
+          aria-label="Search components"
+          placeholder="Search components…"
+        />
+      </div>
+      <p role="status" id="results"></p>
+      <div id="widgets"></div>
+      <template id="widget">
+        <article>
+          <header>
+            <h2></h2>
+            <button type="button" aria-pressed="false">Code</button>
+          </header>
+          <pre class="snapshot"></pre>
+          <pre class="example" hidden><code></code></pre>
+          <footer>
+            <a></a><button type="button" aria-live="polite">Copy code</button>
+          </footer>
+        </article>
+      </template>
+    </main>
+    <footer class="site-footer" data-chrome-footer></footer>
+    <script type="module" src="/src/components.ts"></script>
+  </body>
+</html>

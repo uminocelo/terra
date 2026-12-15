@@ -582,7 +582,7 @@ pre {
   }
 }
 
-@media (max-width: 34rem) {
+@media (max-width: 42rem) {
   :root {
     --header-h: 6rem;
   }
@@ -605,5 +605,17 @@ pre {
 
   .nav__cta {
     padding: 0.25rem 0.45rem;
+  }
+}
+
+@media (max-width: 27rem) {
+  :root {
+    --header-h: 8rem;
+  }
+
+  .nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    text-align: center;
   }
 }

@@ -31,6 +31,7 @@ export function mountChrome(options: {
         </a>
         <nav class="nav" aria-label="Primary">
           <a href="${withBase("learn/")}" ${options.active === "learn" || options.learnCurrent ? 'aria-current="page"' : ""}>Learn</a>
+          <a href="${withBase("components/")}" ${options.active === "components" ? 'aria-current="page"' : ""}>Components</a>
           <a href="${withBase("compare/")}" ${options.active === "compare" ? 'aria-current="page"' : ""}>Compare</a>
           <a href="https://hexdocs.pm/terra" rel="noopener">HexDocs</a>
           <a href="https://github.com/uminocelo/terra" rel="noopener">GitHub</a>
