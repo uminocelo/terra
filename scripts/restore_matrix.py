@@ -92,14 +92,23 @@ class Pty:
             "isig": bool(lflag & termios.ISIG),
         }
 
-    def close(self):
+    def close(self, timeout=5):
         try:
             os.kill(self.pid, 15)
         except OSError:
             pass
+        # Keep draining: on macOS the PTY buffer is small, and a BEAM shutting
+        # down blocks on writes nobody reads, so a blocking waitpid hangs.
+        deadline = time.time() + timeout
         try:
-            os.waitpid(self.pid, 0)
-        except ChildProcessError:
+            while time.time() < deadline:
+                if os.waitpid(self.pid, os.WNOHANG)[0]:
+                    break
+                self.drain(0.1)
+            else:
+                os.kill(self.pid, 9)
+                os.waitpid(self.pid, 0)
+        except (ChildProcessError, ProcessLookupError):
             pass
         try:
             os.close(self.fd)
