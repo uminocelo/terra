@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `Terra.run/2` returns `{:error, :shell_running}` inside IEx instead of running
+  with line-buffered input, where every key waited for Enter
+  ([#10](https://github.com/uminocelo/terra/issues/10)). Run apps with
+  `mix run` or `elixir`.
+
 ### Fixed
 
 - Wait for terminal cleanup before returning a successful result from `Terra.run/2`.

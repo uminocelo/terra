@@ -177,13 +177,14 @@ defmodule Terra.Terminal.Owner do
   end
 
   def handle_call({:enter, opts}, _from, state) do
-    state =
-      state
-      |> Map.put(:screen, screen_opt(opts))
-      |> Map.put(:kitty_keyboard?, kitty_opt(opts))
-      |> do_enter()
-
-    {:reply, {:ok, info(state)}, state}
+    state
+    |> Map.put(:screen, screen_opt(opts))
+    |> Map.put(:kitty_keyboard?, kitty_opt(opts))
+    |> do_enter()
+    |> case do
+      {:ok, state} -> {:reply, {:ok, info(state)}, state}
+      {:error, reason, state} -> {:reply, {:error, reason}, state}
+    end
   end
 
   def handle_call(:exit, _from, state) do
@@ -237,7 +238,17 @@ defmodule Terra.Terminal.Owner do
   defp do_enter(state) do
     backend = state.backend
     terminal? = backend.terminal?()
-    raw? = terminal? and backend.enter_raw() == :ok
+
+    # A running shell (IEx) owns the terminal: OTP has no raw mode for it, and
+    # in cooked mode every key would wait for Enter. Refuse instead.
+    case terminal? && backend.enter_raw() do
+      {:error, :already_started} -> {:error, :shell_running, state}
+      result -> {:ok, do_enter(state, terminal?, result == :ok)}
+    end
+  end
+
+  defp do_enter(state, terminal?, raw?) do
+    backend = state.backend
     state = %{state | terminal?: terminal?, raw?: raw?, external?: false}
 
     state =
