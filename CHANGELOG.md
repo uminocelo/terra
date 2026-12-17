@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.5.1
+
+Terra 1.5.1 fixes running inside IEx ([#10](https://github.com/uminocelo/terra/issues/10)).
+
 ### Changed
 
 - `Terra.run/2` returns `{:error, :shell_running}` inside IEx instead of running
