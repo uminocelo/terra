@@ -29,6 +29,7 @@ defmodule Terra.Terminal.CaptureBackend do
       encoding: :unicode,
       isig: :on,
       raw?: false,
+      raw_error: nil,
       terminal?: true,
       stty_port?: false,
       size: {100, 40}
@@ -60,8 +61,14 @@ defmodule Terra.Terminal.CaptureBackend do
 
   @impl true
   def enter_raw do
-    record(fn state -> %{state | raw?: true, calls: [:enter_raw | state.calls]} end)
-    :ok
+    case state().raw_error do
+      nil ->
+        record(fn state -> %{state | raw?: true, calls: [:enter_raw | state.calls]} end)
+        :ok
+
+      reason ->
+        {:error, reason}
+    end
   end
 
   @impl true
@@ -126,6 +133,37 @@ defmodule Terra.TerminalTest do
     end)
   end
 
+  describe "TTY.write/1" do
+    for device_encoding <- [:unicode, :latin1] do
+      test "preserves multilingual text and terminal symbols on a #{device_encoding} device" do
+        text = "┌─┐ │ └─┘ ╭─╮ ███████░░░ ⠋⠙⠹⠸⠼ Ação, coração, café 日本語 🚀🌍✅ ≤ ≥ ± ∞"
+
+        output =
+          ExUnit.CaptureIO.capture_io([encoding: unquote(device_encoding)], fn ->
+            :ok = TTY.write(text)
+          end)
+
+        assert output == text
+      end
+
+      test "preserves UTF-8 frame bytes on a #{device_encoding} device" do
+        view = Terra.View.box(Terra.View.text("Café █"))
+        frame = Terra.Renderer.frame(view, width: 12, height: 3)
+        assert frame =~ "│"
+        assert frame =~ "Café █"
+
+        output =
+          ExUnit.CaptureIO.capture_io([encoding: unquote(device_encoding)], fn ->
+            assert TTY.encoding() == unquote(device_encoding)
+            assert :ok = TTY.write([frame, [0xE2, 0x94, 0x82]])
+            assert TTY.encoding() == unquote(device_encoding)
+          end)
+
+        assert output == frame <> "│"
+      end
+    end
+  end
+
   describe "enter/1" do
     test "takes the terminal: raw mode, latin1 input, ISIG off, alt screen, hidden cursor, paste and mouse on" do
       assert {:ok, info} = enter()
@@ -164,6 +202,17 @@ defmodule Terra.TerminalTest do
       assert info.entered?
       assert info.size == {80, 24}
       assert CaptureBackend.state().encoding == :unicode
+    end
+
+    test "refuses with :shell_running when a shell such as IEx owns the terminal" do
+      Agent.update(CaptureBackend, &%{&1 | raw_error: :already_started})
+
+      assert {:error, :shell_running} = enter()
+
+      state = CaptureBackend.state()
+      assert state.writes == []
+      assert state.calls == []
+      refute Terra.Terminal.entered?()
     end
   end
 

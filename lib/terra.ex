@@ -57,6 +57,10 @@ defmodule Terra do
   is restored first and then the original error is re-raised, so it is never
   swallowed. Missing callbacks raise `ArgumentError` before anything starts.
 
+  Inside IEx it returns `{:error, :shell_running}` without touching the screen:
+  the IEx shell owns the terminal, so keys could not be read one at a time. Run
+  apps with `mix run app.exs` or `elixir app.exs` instead.
+
   Options are forwarded to `Terra.Runtime` (see its moduledoc), including
   `:terminal` (set `false` for a headless run), `:app` (options for `init/1`) and
   `:events`.

@@ -15,7 +15,14 @@ defmodule Terra.Terminal.TTY do
   @stty_timeout 2_000
 
   @impl true
-  def write(data), do: IO.binwrite(:stdio, data)
+  def write(data) do
+    # IEx can keep stdio in Unicode mode when raw mode is already owned.
+    # binwrite would transcode each UTF-8 byte as a Latin-1 character there.
+    case encoding() do
+      :unicode -> IO.write(:stdio, IO.iodata_to_binary(data))
+      _ -> IO.binwrite(:stdio, data)
+    end
+  end
 
   @impl true
   def encoding do

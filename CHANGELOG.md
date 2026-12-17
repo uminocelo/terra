@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 1.5.1
+
+Terra 1.5.1 fixes running inside IEx ([#10](https://github.com/uminocelo/terra/issues/10)).
+
+### Changed
+
+- `Terra.run/2` returns `{:error, :shell_running}` inside IEx instead of running
+  with line-buffered input, where every key waited for Enter
+  ([#10](https://github.com/uminocelo/terra/issues/10)). Run apps with
+  `mix run` or `elixir`.
+
+### Fixed
+
+- Wait for terminal cleanup before returning a successful result from `Terra.run/2`.
+- Preserve UTF-8 borders and text when IEx keeps standard output in Unicode
+  mode ([#10](https://github.com/uminocelo/terra/issues/10)).
+
 ## 1.5.0
 
 Terra 1.5 Later+ — anchored popup / popover (US-15).
