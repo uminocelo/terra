@@ -29,6 +29,7 @@ defmodule Terra.Terminal.CaptureBackend do
       encoding: :unicode,
       isig: :on,
       raw?: false,
+      raw_error: nil,
       terminal?: true,
       stty_port?: false,
       size: {100, 40}
@@ -60,8 +61,14 @@ defmodule Terra.Terminal.CaptureBackend do
 
   @impl true
   def enter_raw do
-    record(fn state -> %{state | raw?: true, calls: [:enter_raw | state.calls]} end)
-    :ok
+    case state().raw_error do
+      nil ->
+        record(fn state -> %{state | raw?: true, calls: [:enter_raw | state.calls]} end)
+        :ok
+
+      reason ->
+        {:error, reason}
+    end
   end
 
   @impl true
@@ -195,6 +202,17 @@ defmodule Terra.TerminalTest do
       assert info.entered?
       assert info.size == {80, 24}
       assert CaptureBackend.state().encoding == :unicode
+    end
+
+    test "refuses with :shell_running when a shell such as IEx owns the terminal" do
+      Agent.update(CaptureBackend, &%{&1 | raw_error: :already_started})
+
+      assert {:error, :shell_running} = enter()
+
+      state = CaptureBackend.state()
+      assert state.writes == []
+      assert state.calls == []
+      refute Terra.Terminal.entered?()
     end
   end
 
